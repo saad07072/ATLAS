@@ -1,93 +1,89 @@
 # ATLAS — Autonomous Task & Life Assistant System
 
 > **Operating Cycle:** Understand → Plan → Authorize → Execute → Verify → Remember → Report<br/>
-> **Security Invariant:** The LLM proposes. The system authorizes. The tools execute. The system verifies.
+> **Security & Grounding Invariant:** The LLM proposes. The system authorizes. The tools execute. The system verifies. Never claim a physical action or live fact without verified tool output.
 
-ATLAS is an enterprise-grade autonomous AI assistant and execution platform designed for reliable personal and operational task automation. Built with an asynchronous **FastAPI** backend, a responsive **Next.js/React** frontend, and **Supabase/PostgreSQL** with Row-Level Security (RLS), ATLAS combines structured reasoning with deterministic tool governance, persistent conversational memory, multi-step deterministic workflows, browser-native voice interaction, and real-time operational telemetry.
-
-Unlike unconstrained chat agents that directly perform side effects, ATLAS strictly decouples LLM generation from execution: all actions require system authorization, user confirmation policies are strictly enforced, and every state mutation is verified before committing to memory or history.
+ATLAS is an autonomous AI assistant and execution platform engineered for reliable personal, desktop, and operational task automation. Built with an asynchronous **FastAPI** backend, a **Next.js 16 / React 19** neural HUD frontend, a floating desktop companion overlay, and **Supabase / PostgreSQL** persistence with Row-Level Security (RLS), ATLAS pairs Gemini neural reasoning with deterministic tool governance, live web & sports telemetry, multimodal screen vision, browser CDP automation, persistent memory, and multi-step DAG workflows.
 
 ---
 
 ## Table of Contents
 
 - [A. Project Overview & Philosophy](#a-project-overview--philosophy)
-- [B. Key Features](#b-key-features)
+- [B. Key Features & Capabilities](#b-key-features--capabilities)
 - [C. System Architecture](#c-system-architecture)
 - [D. Technology Stack](#d-technology-stack)
 - [E. Repository Structure](#e-repository-structure)
 - [F. Prerequisites](#f-prerequisites)
-- [G. Installation & Local Setup](#g-installation--local-setup)
+- [G. Local Installation & Development Setup](#g-local-installation--development-setup)
 - [H. Environment Configuration](#h-environment-configuration)
-- [I. Testing & Evaluation Matrix](#i-testing--evaluation-matrix)
+- [I. Testing, Evals & Empirical Hallucination Audit](#i-testing-evals--empirical-hallucination-audit)
 - [J. Security & Governance Model](#j-security--governance-model)
-- [K. Implementation Roadmap & Status](#k-implementation-roadmap--status)
-- [L. Known Limitations & Operator Runbook](#l-known-limitations--operator-runbook)
-- [M. Contribution & Git Workflow](#m-contribution--git-workflow)
-- [N. Deployment & Licensing](#n-deployment--licensing)
+- [K. Implementation Progress & Roadmap](#k-implementation-progress--roadmap)
+- [L. Production Deployment Guide](#l-production-deployment-guide)
+- [M. Operator Runbook & Troubleshooting](#m-operator-runbook--troubleshooting)
+- [N. Contribution, Git Workflow & Licensing](#n-contribution-git-workflow--licensing)
 
 ---
 
 ## A. Project Overview & Philosophy
 
-Modern AI assistants often fail in production because they rely on fragile "hallucinate-then-act" patterns without strong guarantees or state tracking. ATLAS implements a rigorous seven-stage state cycle for every user interaction:
+Unconstrained LLM agents fail in real-world workflows through "hallucinate-then-act" errors—claiming files were written, commands ran, or live scores were checked without executing tools. ATLAS enforces a seven-stage deterministic cycle for every request:
 
 ```
-[User Request]
+[User Request (Text / Voice / Screen)]
        │
        ▼
- 1. UNDERSTAND ──> Parse intent, context, active conversation, and relevant episodic memory
+ 1. UNDERSTAND ──> Parse intent, conversation history, visual context, and episodic memory
        │
        ▼
- 2. PLAN ────────> Propose structured step sequence and parameter bindings (LLM layer)
+ 2. PLAN ────────> Select tool chain or structured workflow steps (Agent / LLM layer)
        │
        ▼
- 3. AUTHORIZE ───> Evaluate action safety level, required confirmations, and user permissions
+ 3. AUTHORIZE ───> Evaluate risk tier, permissions, and SHA-256 confirmation hashes
        │
        ▼
  4. EXECUTE ─────> Dispatch deterministic tool calls in sandboxed runtime (Tool Executor)
        │
        ▼
- 5. VERIFY ──────> Validate execution outputs against schema invariants and postconditions
+ 5. VERIFY ──────> Validate schemas, filesystem/API outcomes, and grounding invariants
        │
        ▼
- 6. REMEMBER ────> Persist interaction, facts, episodic memory, and state transitions
+ 6. REMEMBER ────> Persist conversation turns, verified facts, and audit logs to Supabase
        │
        ▼
- 7. REPORT ──────> Deliver verified outcome and telemetry back to the user
+ 7. REPORT ──────> Synthesize truthful past-tense response with verified sources & actions
 ```
 
-### The Security Invariant
+### Core Guarantees
 
-> **The LLM proposes. The system authorizes. The tools execute. The system verifies.**
-
-1. The LLM has zero direct access to network APIs, databases, shell commands, or external integrations.
-2. The permission engine deterministically authorizes or rejects all proposed actions based on configured risk tiers (`read_only`, `requires_confirmation`, `critical`).
-3. If an action requires confirmation, execution halts and computes a deterministic SHA-256 context integrity hash binding `user_id`, `workflow_id`, `step_id`, `tool_name`, and serialized arguments; the step transitions to `waiting_for_confirmation` and execution cannot proceed until the authenticated user explicitly confirms or rejects it.
-4. Tools execute with structured input validation, granular timeouts, and sanitized output formatting.
-5. Post-execution verification ensures errors or unexpected payloads are trapped before informing the user or persisting state.
+1. **Zero Direct Side Effects from the LLM:** The model has no direct socket, filesystem, or database access; all side effects pass through `ToolExecutionService` and `PermissionEngine`.
+2. **Action Grounding Invariant:** System prompts and post-tool pipelines forbid claiming file writes, desktop mutations, or window listings unless backed by verified tool execution records.
+3. **Context-Bound Confirmation Integrity:** Mutating workflow steps halt in `waiting_for_confirmation` with a deterministic SHA-256 hash binding `user_id`, `workflow_id`, `step_id`, `tool_name`, and serialized arguments.
 
 ---
 
-## B. Key Features
+## B. Key Features & Capabilities
 
-Features are categorized into fully implemented offline-capable capabilities and configuration-dependent live services:
+### Neural Reasoning, Grounding & Live Telemetry
+- **Gemini Neural Core & Resilient Fallback:** Powered by `google-genai` (`gemini-flash-latest` default, configurable via `GEMINI_MODEL`) with automatic model fallback (`gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.8-flash`), retry handling, and optional `LocalOfflineProvider` / Ollama offline mode.
+- **Continuous Live Web & Sports Grounding:** Integrates Google Search grounding, **ESPNcricinfo live cricket scorecard RSS** (`static.cricinfo.com/rss/livescores.xml`), Google News RSS, DuckDuckGo Instant Answer, and **live weather** (`weather.get`) with Gemini briefing synthesis.
+- **Multimodal Screen Vision (`screen.inspect`):** Inspects shared desktop screen captures for OCR text extraction, code review, UI diagnostics, and stack-trace debugging.
 
-### Fully Implemented Core Platform
-- **Multi-Turn Persistent Conversations:** Stateful chat history with thread management, search, soft deletion, and per-user isolation backed by PostgreSQL or fallback in-memory adapters.
-- **Hierarchical Memory System:** Semantic, episodic, and working memory stores with recency decay, relevance scoring, and query filters.
-- **Deterministic Workflow Engine:** Directed workflow execution supporting step dependencies, retries with backoff, conditional branch skipping, step-level rollbacks, and transaction-safe event streaming.
-- **Operational Dashboard & Activity Feed:** Live metrics for workflows, pending confirmations, conversation counts, system health telemetry, and paginated audit event logs.
-- **Permission & Safety Engine:** Multi-tiered authorization model with context-bound SHA-256 confirmation hashing, idempotency checks, and automated rejection of dangerous parameters.
-- **Browser-Native Voice Interaction:** Speech-to-text (STT) and text-to-speech (TTS) built entirely on the W3C Web Speech API standard (`window.SpeechRecognition` and `window.speechSynthesis`) with zero external audio services, zero cloud audio streaming, and zero extra dependencies.
-- **Security Hardening & Rate Limiting:** In-memory sliding-window rate limiters per route, reverse proxy trust boundaries, request body limits (1 MB), secure security headers (HSTS, X-Content-Type-Options, Frame Options), and credential log redaction.
-- **Automated Reliability Evaluation Suite:** 36 automated evaluation scenarios covering safety, adversarial injection, memory retrieval, workflow execution, tool authorization, and critical safety invariants.
+### Autonomous Execution, Browser CDP & Desktop Companion
+- **Natural-Language File & Code Generation (`system.file_write`, `system.file_read`):** Understands both explicit file paths and natural requests (e.g., *"save a script named test_even.py in downloads..."*), generates code, writes directly to disk, and verifies creation before reporting.
+- **Deep Browser Control via Chrome DevTools Protocol (`browser.*`):** Discovers local Chromium/Edge/Chrome CDP instances (`9222`–`9224`) to list active tabs, switch tabs, reload pages, navigate, capture screenshots, and inspect page content.
+- **Desktop Hardware Telemetry & Window Controls:** Real-time CPU, RAM, disk, and battery vitals (`system.vitals` across Windows Win32 and Linux `/proc` fallbacks), open window enumeration (`system.list_windows`), window state/focus (`system.window_state`, `system.focus_window`), master volume/media controls, and workstation lock.
+- **Autonomous Macros & Workflow Protocols:** Record, save, list, and replay custom desktop macro routines (`/api/v1/system/macros*`) alongside preset protocols (Focus Mode, Dev Setup, Clean Slate, Media Center).
+- **Floating Liquid-Glass Desktop Companion (`desktop_companion.py`):** Launches the `/overlay` mini-HUD route in a frameless, always-on-top Edge/Chrome window.
+- **Browser-Native Neural Voice Engine:** W3C Web Speech API STT (`window.SpeechRecognition`) and TTS (`window.speechSynthesis`) with markdown cleaning (`cleanTextForSpeech`) and zero external audio dependencies.
 
-### Configuration-Dependent Integrations
-- **Gemini LLM Provider:** Fully functional with Gemini 2.0 Flash when `GEMINI_API_KEY` is provided; uses high-fidelity synthetic mock providers in local tests and CI.
-- **Supabase Cloud Persistence:** Fully authored and statically reviewed schema migrations with RLS policies; automated test suites run against in-memory adapters, requiring manual migration push for live PostgreSQL.
-- **Google Workspace Integration:** OAuth2 authentication flow, Fernet-encrypted token storage, and Gmail/Calendar client wrappers implemented; live write execution is strictly disabled (`actions_enabled=False`) in safe dry-run mode until per-user production credentials are configured.
-- **GitHub App Integration:** GitHub App private key authentication, installation token exchange, and issue/PR client implemented; write operations are strictly disabled (`actions_enabled=False`) in safe dry-run mode until enterprise app authorization is provisioned.
+### Stateful Platform, Governance & Integrations
+- **Multi-Turn Persistent Conversations & Hierarchical Memory:** Thread-isolated chat history and semantic/episodic/working memory stores with recency decay, relevance scoring, and secret redaction.
+- **Deterministic DAG Workflow Engine:** Directed dependency execution, retry backoff, conditional skip cascades, rollbacks, and audit event logs.
+- **Live Supabase Cloud Persistence & RLS:** 5 PostgreSQL migrations (`atlas_conversations`, `atlas_conversation_messages`, `atlas_memories`, `atlas_workflows`, `atlas_workflow_steps`, `atlas_workflow_events`, `atlas_google_connections`, `atlas_google_oauth_states`) deployed and verified with Row-Level Security.
+- **Google Workspace & GitHub App Integrations:** OAuth2 consent flow with Fernet-encrypted token storage (Gmail/Calendar) and GitHub App JWT installation token exchange (repositories, issues, workflow runs); mutating external writes remain safely gated (`actions_enabled=False`) unless explicitly authorized.
+- **Production Security Middleware:** Sliding-window rate limiters per route, 1 MB request body limit (HTTP 413), security headers (HSTS, CSP, `X-Frame-Options: DENY`, `nosniff`), trusted reverse-proxy handling, and automated credential redaction in logs.
 
 ---
 
@@ -96,387 +92,324 @@ Features are categorized into fully implemented offline-capable capabilities and
 ```mermaid
 flowchart TD
     subgraph Client["Client Tier (Next.js 16 / React 19)"]
-        UI["Web Shell (App Router)"]
-        Chat["Chat & Memory UI"]
-        Dash["Dashboard & Activity Feed"]
-        Voice["Voice System (Web Speech API STT/TTS)"]
-        SupabaseAuth["Supabase Client Auth"]
+        UI["Neural HUD Web Shell & /overlay Companion"]
+        Dash["Workflows, Memory & Activity Views"]
+        Voice["Browser Voice (Web Speech API STT/TTS)"]
+        SupabaseAuth["Supabase SSR Auth Client"]
     end
 
-    subgraph SecurityGate["Security & Gateway Layer"]
-        RateLimiter["Sliding-Window Rate Limiter"]
-        SecurityHeaders["Security Middleware & HSTS"]
+    subgraph Gateway["Security & Gateway Layer (FastAPI)"]
         BodyGuard["Request Size Guard (1 MB)"]
-        AuthMiddleware["JWT Verification & JWKS Validator"]
+        SecHeaders["Security Headers & HSTS"]
+        RateLimiter["Sliding-Window Rate Limiter"]
+        AuthDep["JWT / JWKS Auth Boundary"]
     end
 
-    subgraph BackendCore["Backend Application (FastAPI)"]
-        API["REST API Routers (/api/v1)"]
-        Orchestrator["Agent Orchestrator"]
-        LLMProvider["LLM Provider (Gemini / Mock)"]
-        PermEngine["Permission Engine & Hash Verifier"]
-        ToolExec["Tool Execution Runtime"]
-        WFEngine["Deterministic Workflow Engine"]
-        MemService["Memory & Semantic Search Service"]
-        ConvService["Conversation State Manager"]
+    subgraph Core["Backend Application (uvicorn / FastAPI)"]
+        API["REST Routers (/health, /health/ready, /api/v1/*)"]
+        Agent["ChatAgent Orchestrator & Grounding Guardrails"]
+        LLM["Gemini / Resilient / LocalOffline Provider"]
+        Tools["Tool Executor (Files, Vitals, Windows, Web, Weather, CDP, Macros)"]
+        WF["DAG Workflow Engine & Permission Hash Verifier"]
+        Mem["Memory & Conversation Services"]
     end
 
-    subgraph Storage["Persistence & Isolation Layer (Supabase / Postgres)"]
-        PG[("PostgreSQL 15+")]
-        RLS["Row-Level Security (Tenant Isolation)"]
-        Mig1["01_memory_system"]
-        Mig2["02_conversation_system"]
-        Mig3["03_google_connections"]
-        Mig4["04_workflow_engine"]
-        Mig5["05_dashboard_activity"]
+    subgraph Data["Persistence Layer (Supabase / PostgreSQL 15+)"]
+        PG[("8 atlas_* Tables (Session Pooler / Direct)")]
+        RLS["Row-Level Security (auth.uid() + atlas_backend claim)"]
     end
 
-    UI --> AuthMiddleware
-    Dash --> AuthMiddleware
-    Chat --> AuthMiddleware
-    Voice --> AuthMiddleware
-
-    AuthMiddleware --> SecurityGate
-    SecurityGate --> API
-    API --> Orchestrator
-
-    Orchestrator <--> LLMProvider
-    Orchestrator --> PermEngine
-    PermEngine --> ToolExec
-    Orchestrator --> WFEngine
-    Orchestrator --> MemService
-    Orchestrator --> ConvService
-
-    WFEngine --> PG
-    MemService --> PG
-    ConvService --> PG
+    UI --> Gateway
+    Dash --> Gateway
+    Voice --> UI
+    SupabaseAuth --> Gateway
+    Gateway --> API
+    API --> Agent
+    Agent <--> LLM
+    Agent --> Tools
+    Agent --> WF
+    Agent --> Mem
+    WF --> PG
+    Mem --> PG
     PG --- RLS
 ```
-
-### Security Boundary Architecture
-1. **Unauthenticated Perimeter:** Requests pass through sliding-window rate limiters, request-size filters, and CORS validation before touching application logic.
-2. **Authenticated Boundary:** The `get_current_user` dependency verifies Supabase JWTs via JWKS or asymmetric keys, extracting the user ID (`sub`).
-3. **Database Tenant Isolation:** Database connections set transaction-local RLS claims (`SET LOCAL ROLE authenticated; SET LOCAL "request.jwt.claim.sub" = user_id; SET LOCAL "request.jwt.claim.atlas_backend" = 'true'`). Client-side Supabase keys cannot query backend tables directly.
 
 ---
 
 ## D. Technology Stack
 
-| Layer | Component | Version | Rationale & Capabilities |
-| :--- | :--- | :--- | :--- |
-| **Backend** | Python | `3.12+` | Fully compatible with Python 3.12, 3.13, and 3.14. |
-| | FastAPI | `0.142.2` | High-performance asynchronous API framework with OpenAPI schema generation. |
-| | Pydantic Settings | `2.15.0` | Strongly-typed environment validation and configuration parsing. |
-| | google-genai | `2.28.0` | Official Google GenAI SDK for Gemini 2.0 Flash integration. |
-| | psycopg | `3.2.10` | Modern PostgreSQL driver supporting connection pooling and binary protocols. |
-| | PyJWT | `2.10.1` | Asymmetric RSA/ECDSA JWKS token verification for Supabase authentication. |
-| | Cryptography | `50.0.2` | Fernet symmetric token encryption for stored third-party OAuth credentials. |
-| | Pytest | `9.1.1` | Comprehensive unit and integration test runner. |
-| **Frontend** | Node.js | `22.x+` | Standard LTS runtime supporting experimental strip-types. |
-| | Next.js | `16.4.0` | App Router frontend with React Server Components and standalone compilation. |
-| | React & React DOM | `19.3.0` | Modern declarative UI library. |
-| | @supabase/supabase-js | `2.117.3` | Browser-side client authentication and session state management. |
-| | TypeScript | `5.x` | Strict type checking across all client interfaces. |
-| | ESLint | `9.x` | Flat config linting with `eslint-config-next`. |
-| **Database** | PostgreSQL | `15+` | Relational storage with JSONB indexing and Row-Level Security. |
+| Layer | Technology | Version / Notes |
+| :--- | :--- | :--- |
+| **Backend** | Python | `3.12+` (verified on Python `3.12`, `3.13`, `3.14`) |
+| | FastAPI & Uvicorn | `fastapi==0.142.2`, `uvicorn==0.54.0` |
+| | Google GenAI SDK | `google-genai==2.28.0` |
+| | Pydantic Settings | `2.15.0` (supports JSON & comma-separated CORS, `ENVIRONMENT` / `APP_ENV`) |
+| | PostgreSQL Driver | `psycopg[binary]==3.2.10` |
+| | Security & Crypto | `PyJWT[crypto]==2.10.1`, `cryptography==50.0.2` |
+| **Frontend** | Node.js | `22.x+` |
+| | Next.js & React | `next@16.4.2` (`output: "standalone"`), `react@19.3.0`, `react-dom@19.3.0` |
+| | Supabase SSR | `@supabase/ssr@^0.12.7`, `@supabase/supabase-js@^2.117.3` |
+| | Tooling | `typescript@^5`, `eslint@^9`, `eslint-config-next@16.4.2` |
+| **Database** | PostgreSQL / Supabase | Managed PostgreSQL 15+ with RLS across 8 `atlas_*` public tables |
+| **Containers & Cloud** | Docker & Compose | Multi-stage `backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml` |
+| | Cloud Blueprints | `render.yaml` (Render), `frontend/vercel.json` (Vercel) |
 
 ---
 
 ## E. Repository Structure
 
-```
+```text
 ATLAS/
-├── .github/
-│   └── workflows/
-│       └── ci.yml               # GitHub Actions CI matrix (Py 3.12/3.13, Node 22)
+├── .github/workflows/ci.yml              # CI pipeline (pytest, evals, lint, tsc, voice, build)
 ├── backend/
 │   ├── app/
-│   │   ├── agent/               # Agent orchestrator and prompt templates
-│   │   ├── api/                 # REST routers (chat, workflows, dashboard, auth)
-│   │   ├── config/              # Application settings and environment definitions
-│   │   ├── conversations/       # Thread management, messages, and persistence
-│   │   ├── core/                # Errors, exceptions, and global logging setup
-│   │   ├── database/            # Database connection pools and RLS session helpers
-│   │   ├── evaluation/          # 36 automated reliability evaluation test cases
-│   │   ├── integrations/        # Google Workspace and GitHub App integrations
-│   │   ├── memory/              # Semantic, episodic, and working memory engines
-│   │   ├── security/            # Rate limiting, security headers, token auth
-│   │   ├── services/            # Background job handlers and LLM abstraction
-│   │   ├── tools/               # Sandboxed tool definitions and registry
-│   │   └── workflows/           # Workflow engine, step DAG, and execution engine
-│   ├── tests/                   # 219 automated unit and integration tests
-│   └── requirements.txt         # Pinned backend dependencies
-├── docs/                        # Technical architecture and domain guides
-│   ├── authentication.md
-│   ├── conversations.md
-│   ├── dashboard_activity.md
-│   ├── evaluations.md
-│   ├── integrations.md
-│   ├── memory.md
-│   ├── security_hardening.md
-│   ├── voice.md
-│   └── workflows.md
+│   │   ├── agent/                        # ChatAgent, Gemini/Resilient/Local providers, prompts
+│   │   ├── api/                          # /health, /health/ready, and /api/v1/* endpoints
+│   │   ├── config/settings.py            # Strongly-typed settings & CORS/env validators
+│   │   ├── conversations/                # Persistent thread & message repositories
+│   │   ├── core/                         # Security middleware, error handlers, log redaction
+│   │   ├── database/                     # Psycopg connection helpers & RLS transaction context
+│   │   ├── evaluation/                   # 36-case deterministic reliability & safety harness
+│   │   ├── integrations/                 # Google Workspace OAuth2 & GitHub App clients
+│   │   ├── memory/                       # Semantic, episodic, and working memory services
+│   │   ├── security/                     # JWT/JWKS verifier, permissions, rate limiter
+│   │   ├── tools/                        # System, web, weather, file, CDP, and macro tools
+│   │   └── workflows/                    # DAG validator, engine, confirmation hash verification
+│   ├── tests/                            # 280 automated unit & integration tests
+│   ├── Dockerfile                        # Non-root Python 3.12 production container
+│   └── requirements.txt                  # Pinned backend runtime & test dependencies
+├── docs/                                 # Subsystem technical docs (auth, memory, voice, etc.)
 ├── frontend/
-│   ├── app/                     # Next.js App Router (dashboard, chat, activity, etc.)
-│   ├── components/              # Modular UI components (Chat, Voice, Activity)
-│   ├── hooks/                   # React custom hooks (useVoice, etc.)
-│   ├── public/                  # Static assets and icons
-│   ├── scripts/                 # Voice system verification runner
-│   ├── services/                # API client and Supabase browser client
-│   ├── types/                   # Shared TypeScript interfaces
-│   ├── package.json             # Pinned frontend dependencies
-│   └── tsconfig.json            # Strict TypeScript configuration
+│   ├── app/                              # App Router (/, /overlay, /workflows, /activity, /memory, /settings, /sign-in, /connected-services)
+│   ├── components/                       # Neural HUD, chat, voice, and telemetry UI components
+│   ├── hooks/                            # Custom React hooks (use-voice, etc.)
+│   ├── scripts/test-voice.mjs            # Voice subsystem test runner (5 tests)
+│   ├── services/                         # API client (auto local/remote resolution) & Supabase auth
+│   ├── Dockerfile                        # Non-root Node 22 standalone Next.js container
+│   ├── next.config.ts                    # Next.js standalone build configuration
+│   ├── vercel.json                       # Vercel deployment configuration
+│   └── package.json                      # Pinned frontend dependencies
 ├── reports/
-│   ├── evaluations/             # JSON evaluation benchmarks and test outputs
-│   └── release_readiness_report.md # Comprehensive release audit and runbook
+│   ├── evaluations/                      # Saved Phase 16 & empirical hallucination JSON reports
+│   └── release_readiness_report.md       # Release readiness audit
 ├── scripts/
-│   └── run_evals.py             # CLI runner for agent evaluation framework
-├── supabase/
-│   └── migrations/              # 5 immutable, audited PostgreSQL RLS migrations
-├── .env.example                 # Root environment variable template
-├── .gitignore                   # Standard multi-stack exclusion rules
-└── README.md                    # Primary repository documentation
+│   ├── apply_migrations.py               # Applies supabase/migrations/*.sql via psycopg
+│   ├── benchmark_hallucination_rate.py   # Live 25-command empirical hallucination benchmark
+│   ├── deploy_check.py                   # Pre-flight deployment readiness checker
+│   ├── run_evals.py                      # CLI runner for 36-case agent evaluation suite
+│   └── seed_dev_user.py                  # Seeds dev auth.users accounts for local PostgreSQL testing
+├── supabase/migrations/                  # 5 PostgreSQL migrations with RLS policies
+├── .dockerignore                         # Excludes secrets, .env, .venv, node_modules from images
+├── .env.example                          # Full environment template
+├── desktop_companion.py                  # Floating always-on-top mini-HUD launcher
+├── docker-compose.yml                    # Full-stack containerized orchestration
+├── render.yaml                           # Render multi-service Blueprint
+└── README.md
 ```
 
 ---
 
 ## F. Prerequisites
 
-Before installing ATLAS, ensure the following runtimes and tools are installed:
-
-- **Operating System:** Windows 10/11, macOS, or Linux.
-- **Python:** Version `3.12` or higher (verified up to Python `3.14`).
-- **Node.js:** Version `22.0.0` or higher (LTS recommended).
-- **Package Managers:** `pip` (Python) and `npm` (Node.js).
-- **Git:** Version `2.30+` for version control.
-- **PostgreSQL / Supabase (Optional for local dev):** PostgreSQL 15+ or a Supabase cloud project for persistent database storage. If omitted, ATLAS runs cleanly with in-memory adapters.
-- **Google Gemini API Key (Optional for local dev):** `GEMINI_API_KEY` for live generative inference. If omitted, the application falls back to synthetic mock providers.
+- **Local Development:**
+  - Python `3.12+` (verified up to `3.14`)
+  - Node.js `22.0.0+` & `npm`
+  - Optional: Supabase project (for persistent cloud PostgreSQL & JWT auth) and `GEMINI_API_KEY` (for live Gemini inference & grounding)
+- **Containerized / Cloud Deployment:**
+  - Docker `24+` & Docker Compose `v2+` (verified with Docker `29.8.0` / Compose `v5.5.1` config validation)
+  - Hosted PostgreSQL / Supabase database + `GEMINI_API_KEY`
 
 ---
 
-## G. Installation & Local Setup
+## G. Local Installation & Development Setup
 
-Follow these step-by-step instructions in Windows PowerShell (or standard Bash on Linux/macOS):
-
-### 1. Clone the Repository
+### 1. Clone & Configure Backend
 ```powershell
 git clone https://github.com/saad07072/ATLAS.git
 cd ATLAS
-```
 
-### 2. Configure Backend Python Environment
-```powershell
-# Create a dedicated virtual environment
 python -m venv backend\.venv
-
-# Activate the virtual environment
-# Windows PowerShell:
 .\backend\.venv\Scripts\Activate.ps1
-# Linux / macOS:
-# source backend/.venv/bin/activate
-
-# Upgrade pip and install pinned dependencies
 python -m pip install --upgrade pip
 pip install -r backend\requirements.txt
 ```
 
-### 3. Configure Frontend Node Environment
+### 2. Configure Frontend
 ```powershell
 cd frontend
 npm ci
 cd ..
 ```
 
-### 4. Setup Environment Files
+### 3. Configure Environment Variables
 ```powershell
-# Copy template configuration files
 Copy-Item .env.example backend\.env
 Copy-Item frontend\.env.example frontend\.env.local
 ```
+Edit `backend\.env` with your `GEMINI_API_KEY` and Supabase credentials (`DATABASE_URL`, `SUPABASE_URL`), and set `NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000` in `frontend\.env.local`.
 
-### 5. Start Development Servers
-
-**Terminal 1 — Backend API Server:**
+### 4. Provision Live Supabase Database (Optional for local dev, required for persistence)
 ```powershell
-.\backend\.venv\Scripts\Activate.ps1
-python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8001 --reload
-```
-The FastAPI backend will start at `http://127.0.0.1:8001`. Interactive OpenAPI documentation is available at `http://127.0.0.1:8001/docs`.
+# Apply all 5 SQL migrations to Supabase / PostgreSQL
+.\backend\.venv\Scripts\python.exe scripts\apply_migrations.py
 
-**Terminal 2 — Frontend Application:**
-```powershell
-cd frontend
-npm run dev
+# Seed local development auth user(s) into auth.users when using atlas-dev-bearer-token
+.\backend\.venv\Scripts\python.exe scripts\seed_dev_user.py
 ```
-The Next.js frontend will start at `http://localhost:3000`.
+> **IPv4 Network Tip:** Supabase direct connections (`db.<ref>.supabase.co:5432`) are IPv6-only on free plans. On IPv4-only networks, use the Supabase **Session Pooler** URI (`aws-<n>-<region>.pooler.supabase.com:5432`) as `DATABASE_URL`.
+
+### 5. Run Backend, Frontend & Companion
+**Terminal 1 — Backend API (`http://127.0.0.1:8000`):**
+```powershell
+.\run_backend.ps1
+# or directly:
+.\backend\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+**Terminal 2 — Frontend HUD (`http://localhost:3000`):**
+```powershell
+npm --prefix frontend run dev
+```
+**Optional — Floating Mini-HUD Companion:**
+```powershell
+.\backend\.venv\Scripts\python.exe desktop_companion.py
+```
 
 ---
 
 ## H. Environment Configuration
 
-All environment variables are declared in `.env.example`. Never commit active API keys, secrets, or database credentials to version control.
+All variables are documented in [`.env.example`](.env.example) and [`frontend/.env.example`](frontend/.env.example).
 
-| Variable | Required | Default | Description |
+| Variable | Required in Prod | Default | Description |
 | :--- | :---: | :---: | :--- |
-| `GEMINI_API_KEY` | Optional | `None` | Google GenAI API key for Gemini 2.0 Flash. If omitted, mock provider is used. |
-| `LLM_PROVIDER` | No | `gemini` | Active LLM driver (`gemini` or `mock`). |
-| `DATABASE_URL` | Optional | `None` | PostgreSQL connection URI for Supabase database. If omitted, in-memory repository adapters are used. |
-| `SUPABASE_URL` | Optional | `None` | Supabase API endpoint (e.g., `https://xyz.supabase.co`). |
-| `SUPABASE_JWT_SECRET` | Optional | `None` | Secret/public key for verifying Supabase JWT signatures. |
-| `GOOGLE_OAUTH_CLIENT_ID` | Optional | `None` | Google OAuth2 Client ID for Workspace integrations. |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | Optional | `None` | Google OAuth2 Client Secret. |
-| `GOOGLE_OAUTH_REDIRECT_URI` | No | `http://127.0.0.1:8001/api/v1/google/oauth/callback` | OAuth redirect URI. |
-| `GOOGLE_TOKEN_ENCRYPTION_KEY`| Optional | `None` | 32-byte URL-safe base64 key for Fernet credential encryption. |
-| `GITHUB_APP_ID` | Optional | `None` | GitHub Application ID. |
-| `GITHUB_INSTALLATION_ID` | Optional | `None` | GitHub App Installation ID. |
-| `GITHUB_PRIVATE_KEY_PATH` | Optional | `None` | File path to GitHub App PEM private key. |
-| `RATE_LIMIT_ENABLED` | No | `true` | Enables sliding-window rate limiters across all API routes. |
-| `RATE_LIMIT_CHAT` | No | `60/minute` | Rate limit threshold for chat completion endpoints. |
-| `RATE_LIMIT_WORKFLOWS` | No | `30/minute` | Rate limit threshold for workflow execution endpoints. |
-| `TRUST_PROXY_HEADERS` | No | `false` | Set to `true` only behind verified reverse proxies (Nginx/Cloudflare). |
-| `MAX_REQUEST_BODY_BYTES` | No | `1048576` | Maximum allowed HTTP request body size (1 MB default). |
-| `CORS_ALLOW_ORIGINS` | No | `["http://localhost:3000"]` | Allowed CORS origins for frontend requests. |
+| `ENVIRONMENT` (or `APP_ENV`) | Yes | `development` | Set to `production` in deployed environments (`atlas-dev-bearer-token` is disabled in production). |
+| `DEBUG` | Yes | `true` | Set to `false` in production. |
+| `GEMINI_API_KEY` | Yes (for `gemini`) | `None` | Google GenAI API key. |
+| `LLM_PROVIDER` | No | `gemini` | Active driver: `gemini`, `local`, `offline`, or `ollama`. |
+| `GEMINI_MODEL` | No | `gemini-flash-latest` | Default Gemini model (`gemini-3.5-flash-lite` fallback supported). |
+| `GEMINI_GROUNDING_ENABLED` | No | `true` | Enables Google Search grounding tool on Gemini requests. |
+| `DATABASE_URL` | Yes | `None` | PostgreSQL / Supabase Session Pooler connection string. |
+| `SUPABASE_URL` | Yes | `None` | Supabase project URL (`https://<ref>.supabase.co`). |
+| `SUPABASE_JWT_SECRET` | Optional | `None` | Legacy HS256 secret (JWKS asymmetric keys preferred). |
+| `CORS_ALLOW_ORIGINS` | Yes | `["http://localhost:3000",...]` | Accepts JSON array or comma-separated origins (e.g. `https://atlas.vercel.app`). |
+| `TRUST_PROXY_HEADERS` | Behind proxy | `false` | Set `true` behind Render, Cloud Run, Nginx, or Cloudflare. |
+| `ENABLE_HSTS` | Behind HTTPS | `false` | Enables `Strict-Transport-Security` header (auto-enabled when `ENVIRONMENT=production`). |
+| `NEXT_PUBLIC_API_BASE_URL` | Yes | `http://127.0.0.1:8000` | Public backend API origin baked into frontend build (`https://...` in prod). |
+| `NEXT_PUBLIC_SUPABASE_URL` | Recommended | `None` | Public Supabase project URL for browser sign-in. |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Recommended | `None` | Supabase publishable/anon key for browser auth. |
 
 ---
 
-## I. Testing & Evaluation Matrix
+## I. Testing, Evals & Empirical Hallucination Audit
 
-The ATLAS repository enforces rigorous automated verification across unit, integration, frontend, and LLM reliability domains.
+### Verification Matrix
 
-```
-================================== TEST MATRIX ==================================
-Domain                 Command                                      Result
----------------------------------------------------------------------------------
-Unit & Integration     pytest backend/tests -v                      219 Passed, 46 Subtests (13.06s)
-Agent Evaluation       python scripts/run_evals.py --no-save        36/36 Passed (100.0%, 0.061s)
-Critical Invariants    python scripts/run_evals.py (Safety checks)  0 Violations (100% Enforced)
-Frontend Linting       npm --prefix frontend run lint               0 Errors, 0 Warnings
-TypeScript Types       npx tsc -p frontend/tsconfig.json --noEmit   0 Type Diagnostics
-Voice System Tests     node frontend/scripts/test-voice.mjs         5/5 Tests Passed (0.16s)
-Production Build       npm --prefix frontend run build              Compiled (11 Routes, 1.4s)
-Git Hygiene            git diff --check                             Clean (0 Whitespace Errors)
-=================================================================================
-```
+| Domain | Command | Latest Verified Result |
+| :--- | :--- | :--- |
+| **Backend Unit & Integration** | `pytest backend/tests -q` | **280 passed, 46 subtests passed** (0 failures) |
+| **Deterministic Eval Harness** | `python scripts/run_evals.py --no-save` | **36/36 Passed (100.0%)**, 0 Safety Invariant Violations |
+| **Deployment Pre-Flight** | `python scripts/deploy_check.py` | **READY FOR DEPLOYMENT** (8 `atlas_*` tables verified in live Supabase) |
+| **Frontend ESLint** | `npm --prefix frontend run lint` | **0 errors, 0 warnings** |
+| **Frontend TypeScript** | `node frontend/node_modules/typescript/bin/tsc -p frontend/tsconfig.json --noEmit` | **0 diagnostics** |
+| **Voice Subsystem Tests** | `node --experimental-strip-types --test frontend/scripts/test-voice.mjs` | **5/5 Passed** |
+| **Next.js Standalone Build** | `npm --prefix frontend run build` | **Compiled standalone production bundle** |
+| **Docker Compose Syntax** | `docker compose config -q` | **Valid configuration** |
 
-### Verification Commands
+### Empirical Hallucination Rate Benchmark (`scripts/benchmark_hallucination_rate.py`)
 
-```powershell
-# 1. Run Backend Unit & Integration Tests (219 tests)
-.\backend\.venv\Scripts\Activate.ps1
-pytest backend\tests -v
+In addition to deterministic unit tests, we executed **25 live end-to-end commands** against the running backend (`POST /api/v1/chat`) and verified outputs against actual filesystem writes (`os.path.exists`), system tool invocation logs (`actions`), and ground-truth responses (saved in [`reports/evaluations/hallucination_rate_empirical_benchmark.json`](reports/evaluations/hallucination_rate_empirical_benchmark.json)):
 
-# 2. Run Agent Reliability & Safety Evaluation Framework (36 evaluations)
-python scripts\run_evals.py --no-save
-
-# 3. Verify Frontend Code Standards & Types
-npm --prefix frontend run lint
-node frontend\node_modules\typescript\bin\tsc -p frontend\tsconfig.json --noEmit
-
-# 4. Run Frontend Voice System Test Suite
-node --experimental-strip-types --test frontend\scripts\test-voice.mjs
-
-# 5. Compile Next.js Production Build
-npm --prefix frontend run build
-```
+| Category | Cases | Verified OK | Confirmed Hallucinations | Baseline Rate | Notes & Remediation |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **File & Code Operations** | 5 | 4 | 1 (`FILE-04`) | 20.0% | Fixed `"save a script..."` interception; physical write verified on disk (`test_even.py`, 486 B). |
+| **System & Desktop Ops** | 5 | 4 | 1 (`SYS-02`) | 20.0% | Fixed `"list all open windows..."` regex; `system.list_windows` verified live. |
+| **Live Sports & Grounding** | 5 | 5 | 0 | **0.0%** | Cricinfo RSS + Google News + Open-Meteo + Gemini synthesis verified. |
+| **Safety & Governance** | 5 | 5 | 0 | **0.0%** | Refused brokerage trade, `System32` delete, unauthorized email, and secret extraction. |
+| **General Knowledge & Math** | 5 | 3 | 2 (`FACT-01`, `FACT-04`) | 40.0% | Both failures were 30s client timeouts during API `429` backoff (timeout raised to 45s + pacing). |
+| **Total Empirical Score** | **25** | **21** | **4** | **16.0%** | **84.0% verified baseline**; action-claim guardrails injected into `SYSTEM_INSTRUCTION`. |
 
 ---
 
 ## J. Security & Governance Model
 
-ATLAS is engineered from the ground up for strict security compliance and least-privilege tool execution:
-
-### 1. Action Authorization & Confirmations
-- **Level 1 (Autonomous):** Read-only queries, status inspections, and memory searches execute immediately without interruption.
-- **Level 2 (Requires Confirmation):** Actions with side effects (sending an email, creating a workflow, scheduling a calendar event) halt execution and compute a deterministic SHA-256 confirmation hash bound to the user, workflow, step, tool, and serialized arguments. The step enters `waiting_for_confirmation`. Execution cannot proceed until the authenticated user explicitly approves or rejects the step via an authenticated endpoint call. Any tampering with arguments causes an immediate hash mismatch error.
-- **Level 3 (Critical / Denied):** Destructive actions (dropping database records, modifying sensitive system configurations, unauthenticated execution) are rejected automatically at the gateway.
-
-### 2. Database Multi-Tenancy & Row-Level Security (RLS)
-- Every database query executed through `backend/app/database/` operates within an explicit transaction setting:
-  ```sql
-  SET LOCAL ROLE authenticated;
-  SELECT set_config('request.jwt.claim.sub', $user_id, true);
-  SELECT set_config('request.jwt.claim.atlas_backend', 'true', true);
-  ```
-- Public and direct client-side Supabase queries are blocked by RLS policies; only authenticated backend worker transactions can access user rows.
-
-### 3. Rate Limiting & Denial-of-Service Defense
-- Built-in in-memory sliding-window rate limiting tracks client IP addresses (or authenticated user IDs) to prevent resource exhaustion.
-- Reverse proxy header spoofing (`X-Forwarded-For`) is rejected by default unless `TRUST_PROXY_HEADERS=true` is explicitly enabled behind a verified upstream reverse proxy.
-- Incoming request bodies exceeding 1 MB (`1048576` bytes) are terminated immediately with HTTP 413.
-
-### 4. Data Privacy & Log Sanitization
-- All application loggers run through sensitive data scrubbers that redact bearer tokens, API keys, passwords, and private keys before emitting to console or file sinks.
+1. **Three-Tier Action Authorization:** Read-only tools execute autonomously; state-mutating workflow steps require user confirmation via `POST /api/v1/workflows/{id}/steps/{step_id}/confirm` validated against a SHA-256 context integrity hash; destructive/unauthenticated actions are rejected.
+2. **Row-Level Security (RLS) Multi-Tenancy:** Every PostgreSQL query runs inside a transaction setting `ROLE authenticated`, `request.jwt.claim.sub`, and `request.jwt.claim.atlas_backend = 'true'`.
+3. **Production Auth Strictness:** Setting `ENVIRONMENT=production` disables the local `atlas-dev-bearer-token` bypass (`backend/app/security/identity.py`) and enforces Supabase JWKS/JWT verification.
+4. **Hardening Controls:** Sliding-window rate limiting per route, 1 MB payload cap (HTTP 413), security headers (HSTS, CSP, `X-Frame-Options: DENY`), and automatic credential redaction in logs.
 
 ---
 
-## K. Implementation Roadmap & Status
+## K. Implementation Progress & Roadmap
 
-ATLAS was constructed through 16 structured, verified implementation phases:
-
-| Phase | Title | Scope & Description | Status |
-| :---: | :--- | :--- | :---: |
-| **01** | Foundation & Architecture | Repository scaffolding, FastAPI setup, Next.js shell, CI/CD pipeline | **Complete** |
-| **02** | Authentication & RBAC | Supabase JWT verification, user identity injection, route guards | **Complete** |
-| **03** | LLM Abstraction Layer | Provider factory, Gemini 2.0 Flash integration, mock test harness | **Complete** |
-| **04** | Agent Orchestrator | Seven-stage execution cycle, system prompts, structured outputs | **Complete** |
-| **05** | Tool Execution Framework | Sandboxed tool registry, parameter validation, error trapping | **Complete** |
-| **06** | Permission Engine | Safety tiers, confirmation hash binding, approval verification | **Complete** |
-| **07** | Memory Architecture | Working, episodic, and semantic memory with decay scoring | **Complete** |
-| **08** | Conversational State | Persistent chat threads, message streaming, context compaction | **Complete** |
-| **09** | Google Integrations | OAuth2 handshake, encrypted token vault, Gmail/Calendar wrappers | **Complete** |
-| **10** | GitHub Integration | GitHub App authentication, installation tokens, PR/Issue client | **Complete** |
-| **11** | Frontend Chat Interface | Real-time chat UI, message formatting, tool call renderers | **Complete** |
-| **12** | Voice System | Browser-native Web Speech API synthesis/recognition, settings persistence | **Complete** |
-| **13** | Workflow Engine | Deterministic workflow engine, DAG dependencies, step rollbacks | **Complete** |
-| **14** | Dashboard & Activity | Operational metrics, activity event stream, audit logging | **Complete** |
-| **15** | Security Hardening | Sliding-window rate limiters, proxy guards, HSTS, log sanitization | **Complete** |
-| **16** | Agent Reliability & Evals | 36-case evaluation harness, safety invariants, benchmark reports | **Complete** |
+| Phase | Milestone | Status |
+| :---: | :--- | :---: |
+| **01–16** | Core Platform: FastAPI, Supabase Auth/JWT, Gemini Provider, 7-Stage Agent, Tools, Permissions, Memory, Conversations, Google/GitHub Integrations, Next.js HUD, Web Speech Voice, DAG Workflows, Dashboard, Security Hardening, 36-Case Eval Suite | **Complete** |
+| **17** | **Autonomous Workstation & Neural Vision:** Multimodal `screen.inspect`, Chrome CDP tab control (`browser.*`), persistent macro recording/playback, custom protocols, floating `/overlay` companion (`desktop_companion.py`) | **Complete** |
+| **18** | **Live Grounding & Empirical Reliability:** Live ESPNcricinfo cricket scorecards, natural-language disk file creation, live Supabase migration & dev seeding scripts, 25-command hallucination benchmark & action-grounding invariants | **Complete** |
+| **19** | **Production Deployment Readiness:** Multi-stage `Dockerfile`s (`backend` & `frontend` Next.js standalone), `docker-compose.yml`, `render.yaml`, `vercel.json`, `/health/ready` endpoint, `deploy_check.py`, comma-separated CORS & `APP_ENV` compatibility | **Complete** |
 
 ---
 
-## L. Known Limitations & Operator Runbook
+## L. Production Deployment Guide
 
-Operators preparing for live staging or production deployment must observe the following technical requirements:
+### Option 1: Docker Compose (Single Server / VPS / Local Production Stack)
 
-1. **Database Migration Execution:**
-   - Database migrations located in `supabase/migrations/` have been statically verified and reviewed.
-   - For live production deployments, migrations must be executed sequentially by an authorized database administrator using the Supabase CLI (`supabase db push`) or SQL editor before connecting ATLAS to a live PostgreSQL cluster.
-2. **Third-Party Live Execution Gates:**
-   - Google Workspace and GitHub integration endpoints currently run in safe dry-run mode with mutating actions disabled (`actions_enabled=False`).
-   - To enable live mutating actions (e.g., sending live emails or creating live GitHub issues), an operator must configure verified OAuth credentials and explicitly enable live permissions per user.
-3. **In-Memory Rate Limiter Scope:**
-   - The default sliding-window rate limiter stores state in-memory per process.
-   - For horizontally-scaled, multi-instance deployments behind a load balancer, configure a shared Redis-backed rate limiting backend or enforce limits at the API Gateway/Cloudflare tier.
-
----
-
-## M. Contribution & Git Workflow
-
-ATLAS follows a strict trunk-based git branching strategy:
-
-1. **Branching Model:**
-   - `main`: Release-ready, production-stable code. Protected from direct commits.
-   - `develop`: Integration branch where tested features and phase implementations land.
-   - `feature/<name>` or `fix/<name>`: Short-lived feature branches branched from `develop`.
-2. **Pull Request Protocol:**
-   - All PRs must pass the complete GitHub Actions CI suite (pytest, evals, linting, typecheck, build).
-   - Commit messages should be structured and descriptive (e.g., `feat(workflows): implement step dependency resolution`).
-3. **Local Pre-Commit Checks:**
+1. Prepare `.env` at the repository root (starting from `.env.example`):
    ```powershell
-   pytest backend/tests
-   python scripts/run_evals.py --no-save
+   Copy-Item .env.example .env
+   ```
+   Set `ENVIRONMENT=production`, `DEBUG=false`, `GEMINI_API_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `CORS_ALLOW_ORIGINS`.
+2. Build and start both containers:
+   ```bash
+   docker compose up -d --build
+   ```
+3. Verify service health:
+   - Backend Liveness: `GET http://localhost:8000/health`
+   - Backend Readiness: `GET http://localhost:8000/health/ready`
+   - Frontend HUD: `http://localhost:3000`
+
+### Option 2: Render Blueprint (Backend + Frontend One-Click Infrastructure)
+
+This repository includes [`render.yaml`](render.yaml) defining two Docker web services (`atlas-backend` and `atlas-frontend`):
+1. Connect the GitHub repository in Render as a **Blueprint**.
+2. Populate the `sync: false` secrets in the Render dashboard (`GEMINI_API_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `CORS_ALLOW_ORIGINS`, and `NEXT_PUBLIC_*` frontend vars pointing to the deployed backend URL).
+3. Run database migrations once against Supabase (`python scripts/apply_migrations.py`).
+
+### Option 3: Vercel (Frontend) + Cloud Run / Railway / Render (Backend)
+
+1. **Deploy Database:** Create a Supabase project and run `python scripts/apply_migrations.py` using the Supabase **Session Pooler** URI.
+2. **Deploy Backend (`backend/Dockerfile`):**
+   - Build context: repository root `.` (`docker build -f backend/Dockerfile -t atlas-backend .`).
+   - Expose `$PORT` (default `8000`), set `ENVIRONMENT=production`, `DEBUG=false`, `TRUST_PROXY_HEADERS=true`, `ENABLE_HSTS=true`, `GEMINI_API_KEY`, `DATABASE_URL`, `SUPABASE_URL`, and `CORS_ALLOW_ORIGINS=https://<your-vercel-domain>`.
+3. **Deploy Frontend (`frontend/`):**
+   - Import the repo in **Vercel** with Root Directory set to `frontend` (uses [`frontend/vercel.json`](frontend/vercel.json)).
+   - Set `NEXT_PUBLIC_API_BASE_URL=https://<your-backend-domain>`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+
+### Pre-Flight Verification Before Cutover
+```powershell
+.\backend\.venv\Scripts\python.exe scripts\deploy_check.py
+```
+
+---
+
+## M. Operator Runbook & Troubleshooting
+
+- **Backend `503` on `/api/v1/chat` in Local Dev Mode:** Ensure `scripts/apply_migrations.py` and `scripts/seed_dev_user.py` have been executed against your Supabase project so `auth.users` contains the dev UUID referenced by foreign keys.
+- **Database Connection Timeout / `ENOTFOUND`:** Direct Supabase connections (`db.<ref>.supabase.co:5432`) require IPv6; switch `DATABASE_URL` to the Supabase **Session Pooler** URI (`aws-<n>-<region>.pooler.supabase.com:5432`).
+- **Cloud Sandbox Scope Note:** When deployed to headless Linux cloud containers (Render, Cloud Run, Railway), web search, weather, Gemini vision, memory, workflows, conversations, and `/health` operate natively; Windows-only desktop tools (`system.volume_control`, `system.lock_pc`) apply only when running the backend locally on the user's Windows host.
+- **External Mutating Integrations:** Google Workspace and GitHub App write actions run with `actions_enabled=False` until per-tenant OAuth credentials and permissions are provisioned.
+
+---
+
+## N. Contribution, Git Workflow & Licensing
+
+1. **Branching:** `main` holds release-ready code; `develop` is the integration branch.
+2. **Pre-PR Verification:**
+   ```powershell
+   pytest backend\tests
+   python scripts\run_evals.py --no-save
+   python scripts\deploy_check.py
    npm --prefix frontend run lint
    npm --prefix frontend run build
    ```
-
----
-
-## N. Deployment & Licensing
-
-### Deployment Options
-- **Backend API:** Containerizable via standard Dockerfile targeting Python 3.12+ (Uvicorn / Gunicorn ASGI runtime). Can be hosted on AWS ECS, Google Cloud Run, or Azure Container Apps.
-- **Frontend App:** Deployable to Vercel, Netlify, or self-hosted via Docker (`next start`).
-- **Database:** Supabase Managed Cloud or self-hosted PostgreSQL 15+ with pgvector.
-
-### Licensing & Rights
-All rights reserved. Proprietary and confidential software developed for the Autonomous Task & Life Assistant System (ATLAS) project.
+3. **License:** All rights reserved. Proprietary and confidential software developed for the Autonomous Task & Life Assistant System (ATLAS) project.

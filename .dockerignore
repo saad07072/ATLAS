@@ -1,0 +1,37 @@
+# Git & VCS
+.git
+.gitignore
+.github
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+secrets/
+backend/secrets/
+*.pem
+*.key
+*.db
+backend/data/
+
+# Python caches & virtual environments
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / Frontend (built separately or copied in frontend context)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+node_modules/
+
+# Docs, reports & scratch
+PROJECT DOCUMENTS/
+scratch/
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

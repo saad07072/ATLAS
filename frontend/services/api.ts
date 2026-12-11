@@ -9,18 +9,29 @@ import type {
 } from "@/types";
 import { getSupabaseAccessToken } from "@/services/supabase";
 
+const configuredApiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.trim().replace(/\/+$/, "");
+const isRemoteApiConfigured = Boolean(
+  configuredApiBaseUrl &&
+    !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configuredApiBaseUrl),
+);
+
 const CANDIDATE_API_BASE_URLS = Array.from(
-  new Set([
-    process.env.NEXT_PUBLIC_API_BASE_URL,
-    "http://127.0.0.1:8000",
-    "http://127.0.0.1:8001",
-    "http://localhost:8000",
-    "http://localhost:8001",
-  ].filter(Boolean) as string[])
+  new Set(
+    (isRemoteApiConfigured
+      ? [configuredApiBaseUrl]
+      : [
+          configuredApiBaseUrl,
+          "http://127.0.0.1:8000",
+          "http://127.0.0.1:8001",
+          "http://localhost:8000",
+          "http://localhost:8001",
+        ]
+    ).filter(Boolean) as string[],
+  ),
 );
 
 let activeApiBaseUrl: string =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
+  configuredApiBaseUrl || "http://127.0.0.1:8000";
 
 export interface ChatHistoryMessage {
   role: "user" | "assistant";
@@ -120,7 +131,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response) {
     throw new ApiError(
       0,
-      "The ATLAS neural backend appears to be offline or unreachable on ports 8000 and 8001, sir. Please start the backend service via 'run_backend.ps1' or 'python -m uvicorn backend.app.main:app'.",
+      isRemoteApiConfigured
+        ? `The ATLAS neural backend at ${activeApiBaseUrl} is unreachable right now, sir. Please verify the deployment service status.`
+        : "The ATLAS neural backend appears to be offline or unreachable on ports 8000 and 8001, sir. Please start the backend service via 'run_backend.ps1' or 'python -m uvicorn backend.app.main:app'.",
       "network_error",
     );
   }
