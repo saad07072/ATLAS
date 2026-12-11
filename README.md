@@ -175,7 +175,7 @@ ATLAS/
 │   │   ├── security/                     # JWT/JWKS verifier, permissions, rate limiter
 │   │   ├── tools/                        # System, web, weather, file, CDP, and macro tools
 │   │   └── workflows/                    # DAG validator, engine, confirmation hash verification
-│   ├── tests/                            # 280 automated unit & integration tests
+│   ├── tests/                            # 285 automated unit & integration tests (54 subtests)
 │   ├── Dockerfile                        # Non-root Python 3.12 production container
 │   └── requirements.txt                  # Pinned backend runtime & test dependencies
 ├── docs/                                 # Subsystem technical docs (auth, memory, voice, etc.)
@@ -183,7 +183,7 @@ ATLAS/
 │   ├── app/                              # App Router (/, /overlay, /workflows, /activity, /memory, /settings, /sign-in, /connected-services)
 │   ├── components/                       # Neural HUD, chat, voice, and telemetry UI components
 │   ├── hooks/                            # Custom React hooks (use-voice, etc.)
-│   ├── scripts/test-voice.mjs            # Voice subsystem test runner (5 tests)
+│   ├── scripts/                          # Frontend unit test runners (voice & API client, 10 tests)
 │   ├── services/                         # API client (auto local/remote resolution) & Supabase auth
 │   ├── Dockerfile                        # Non-root Node 22 standalone Next.js container
 │   ├── next.config.ts                    # Next.js standalone build configuration
@@ -306,12 +306,12 @@ All variables are documented in [`.env.example`](.env.example) and [`frontend/.e
 
 | Domain | Command | Latest Verified Result |
 | :--- | :--- | :--- |
-| **Backend Unit & Integration** | `pytest backend/tests -q` | **280 passed, 46 subtests passed** (0 failures) |
+| **Backend Unit & Integration** | `pytest backend/tests -q` | **285 passed, 54 subtests passed** (0 failures) |
 | **Deterministic Eval Harness** | `python scripts/run_evals.py --no-save` | **36/36 Passed (100.0%)**, 0 Safety Invariant Violations |
 | **Deployment Pre-Flight** | `python scripts/deploy_check.py` | **READY FOR DEPLOYMENT** (8 `atlas_*` tables verified in live Supabase) |
 | **Frontend ESLint** | `npm --prefix frontend run lint` | **0 errors, 0 warnings** |
 | **Frontend TypeScript** | `node frontend/node_modules/typescript/bin/tsc -p frontend/tsconfig.json --noEmit` | **0 diagnostics** |
-| **Voice Subsystem Tests** | `node --experimental-strip-types --test frontend/scripts/test-voice.mjs` | **5/5 Passed** |
+| **Frontend Unit Tests** | `node --experimental-strip-types --test frontend/scripts/test-voice.mjs frontend/scripts/test-api.mjs` | **10/10 Passed** |
 | **Next.js Standalone Build** | `npm --prefix frontend run build` | **Compiled standalone production bundle** |
 | **Docker Compose Syntax** | `docker compose config -q` | **Valid configuration** |
 

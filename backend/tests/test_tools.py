@@ -601,35 +601,99 @@ class ToolFrameworkTests(unittest.TestCase):
         self.assertGreaterEqual(len(out.news), 1)
 
     def test_tts_status_and_synthesis(self) -> None:
+        from uuid import UUID
         from fastapi.testclient import TestClient
         from backend.app.main import app
+        from backend.app.security.identity import require_authenticated_user_id
 
-        client = TestClient(app)
-
-        # 1. Status endpoint
-        resp = client.get("/api/v1/system/tts/status")
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertIn("engine", data)
-        self.assertIn("available_presets", data)
-        self.assertEqual(len(data["available_presets"]), 3)
-
-        # 2. Synthesis fallback endpoint
-        tts_resp = client.post(
-            "/api/v1/system/tts",
-            json={
-                "text": "Good morning, sir. **All systems nominal** in `develop` branch.",
-                "voice_preset": "browser",
-            },
+        app.dependency_overrides[require_authenticated_user_id] = lambda: UUID(
+            "96cbc646-5fef-4a35-961f-713701bd7a79"
         )
-        self.assertEqual(tts_resp.status_code, 200)
-        fallback = tts_resp.json()
-        self.assertEqual(fallback["engine"], "browser")
-        self.assertEqual(fallback["lang"], "en-GB")
-        # Ensure markdown formatting is cleaned out
-        self.assertNotIn("**", fallback["clean_text"])
-        self.assertNotIn("`", fallback["clean_text"])
-        self.assertIn("All systems nominal", fallback["clean_text"])
+        try:
+            client = TestClient(app)
+
+            # 1. Status endpoint
+            resp = client.get("/api/v1/system/tts/status")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertIn("engine", data)
+            self.assertIn("available_presets", data)
+            self.assertEqual(len(data["available_presets"]), 3)
+
+            # 2. Synthesis fallback endpoint
+            tts_resp = client.post(
+                "/api/v1/system/tts",
+                json={
+                    "text": "Good morning, sir. **All systems nominal** in `develop` branch.",
+                    "voice_preset": "browser",
+                },
+            )
+            self.assertEqual(tts_resp.status_code, 200)
+            fallback = tts_resp.json()
+            self.assertEqual(fallback["engine"], "browser")
+            self.assertEqual(fallback["lang"], "en-GB")
+            # Ensure markdown formatting is cleaned out
+            self.assertNotIn("**", fallback["clean_text"])
+            self.assertNotIn("`", fallback["clean_text"])
+            self.assertIn("All systems nominal", fallback["clean_text"])
+        finally:
+            app.dependency_overrides.pop(require_authenticated_user_id, None)
+
+    def test_file_read_and_write_tools(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from backend.app.tools.system_tools import (
+            FileReadInput,
+            FileReadTool,
+            FileWriteInput,
+            FileWriteTool,
+        )
+
+        read_tool = FileReadTool()
+        write_tool = FileWriteTool()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "nested" / "note.txt"
+            w_res = write_tool.execute(FileWriteInput(path=str(target), content="atlas qa ok"))
+            self.assertEqual(w_res.status, "success")
+            self.assertTrue(target.exists())
+
+            r_res = read_tool.execute(FileReadInput(path=str(target)))
+            self.assertEqual(r_res.content, "atlas qa ok")
+
+            missing_res = read_tool.execute(FileReadInput(path=str(Path(tmpdir) / "missing.txt")))
+            self.assertTrue(missing_res.content.startswith("File not found:"))
+
+    def test_live_search_cricinfo_feed_and_abbreviations(self) -> None:
+        from backend.app.tools.system_tools import LiveSearchInput, LiveSearchTool
+
+        tool = LiveSearchTool()
+        cricinfo_xml = b"""<rss><channel>
+            <item>
+                <title>New Zealand 368/10 v India 486/4 *</title>
+                <link>http://www.cricinfo.com/ci/engine/match/1539442.html</link>
+            </item>
+            <item>
+                <title>Australia 210/3 * v England</title>
+                <link>http://www.cricinfo.com/ci/engine/match/1528706.html</link>
+            </item>
+        </channel></rss>"""
+        empty_news_xml = b"<rss><channel></channel></rss>"
+
+        def fake_urlopen(req, timeout=3.0):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            resp = Mock()
+            resp.read.return_value = cricinfo_xml if "cricinfo.com" in url else empty_news_xml
+            resp.__enter__ = Mock(return_value=resp)
+            resp.__exit__ = Mock(return_value=None)
+            return resp
+
+        with unittest.mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            res = tool.execute(LiveSearchInput(query="what is the latest IND vs NZ test score"))
+            self.assertEqual(res.status, "success")
+            self.assertTrue(res.verified)
+            self.assertTrue(any("India 486/4" in h for h in res.headlines))
+            self.assertFalse(any("Australia" in h for h in res.headlines))
 
 
 if __name__ == "__main__":

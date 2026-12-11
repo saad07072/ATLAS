@@ -1026,10 +1026,36 @@ class ChatAgent:
             clean_lower,
         )
         if read_file_match:
+            from pathlib import Path
             filepath = read_file_match.group(1).strip()
+            # Resolve folder hints when the user asks for a bare filename in Downloads/Desktop/Documents
+            if not re.match(r"^[a-zA-Z]:\\", filepath) and "/" not in filepath and "\\" not in filepath:
+                safe_name = Path(filepath).name
+                if safe_name and ".." not in filepath:
+                    if "download" in clean_lower:
+                        filepath = str(Path.home() / "Downloads" / safe_name)
+                    elif "desktop" in clean_lower:
+                        filepath = str(Path.home() / "Desktop" / safe_name)
+                    elif "document" in clean_lower:
+                        filepath = str(Path.home() / "Documents" / safe_name)
+
             result = self.execute_tool_request(ToolExecutionRequest(name="system.file_read", arguments={"path": filepath}))
             if result.success and isinstance(result.output, dict):
                 content = result.output.get("content", "")
+                if content.startswith(("File not found:", "Error reading file:")):
+                    return ChatResponse(
+                        intent="task_request",
+                        message=f"I was unable to read file '{filepath}', sir: {content}",
+                        actions=[
+                            ActionExecutionRecord(
+                                tool="system.file_read",
+                                target=filepath,
+                                status="failed",
+                                message=content,
+                                verified=False,
+                            )
+                        ],
+                    )
                 summary = content[:500] + ("..." if len(content) > 500 else "")
                 return ChatResponse(
                     intent="task_request",
@@ -1101,7 +1127,7 @@ class ChatAgent:
 
             named_match = re.search(r"\b(?:named|called|as|filename)\s+['\"]?([a-zA-Z0-9_.-]+\.[a-zA-Z0-9]+)['\"]?", message, re.IGNORECASE)
             if named_match:
-                filename = named_match.group(1).strip()
+                filename = Path(named_match.group(1).strip()).name
             elif "fibonacci" in clean_lower:
                 filename = "fibonacci.py" if "python" in clean_lower or "code" in clean_lower else "fibonacci.txt"
             elif "python" in clean_lower or "script" in clean_lower or "code" in clean_lower:
@@ -1110,31 +1136,50 @@ class ChatAgent:
             else:
                 filename = "output.txt"
 
-            target_filepath = dest_dir / filename
+            # Enforce strict path containment inside the target directory
+            if not filename or ".." in filename:
+                filename = "output.txt"
+            target_filepath = (dest_dir / filename).resolve()
+            if not target_filepath.is_relative_to(dest_dir.resolve()):
+                target_filepath = dest_dir / "output.txt"
+                filename = "output.txt"
+
+            literal_content_match = re.search(
+                r"\b(?:with\s+(?:the\s+)?(?:contents?|text|words?)|saying)\s+(.+)$",
+                message,
+                re.IGNORECASE,
+            )
             content_to_write = ""
-            try:
-                gen_prompt = (
-                    f"User request: '{message}'\n\n"
-                    "Generate ONLY the clean, production-ready code or text content requested by the user. "
-                    "Output the code directly inside a standard markdown code block. "
-                    "Do NOT include conversational introductory or concluding text."
-                )
-                provider_req = LLMRequest(
-                    messages=[LLMMessage(role="user", content=gen_prompt, image_data=image_data)],
-                    system_instruction=SYSTEM_INSTRUCTION,
-                    image_data=image_data,
-                    enable_grounding=False,
-                )
-                llm_resp = self.provider.generate(provider_req)
-                if llm_resp and getattr(llm_resp, "content", None):
-                    raw_text = llm_resp.content.strip()
-                    code_block_match = re.search(r"```(?:[a-zA-Z0-9_+-]+)?\n(.*?)```", raw_text, re.DOTALL)
-                    if code_block_match:
-                        content_to_write = code_block_match.group(1).strip()
-                    elif raw_text and raw_text != "A useful response.":
-                        content_to_write = raw_text
-            except Exception:
-                pass
+            is_code_file = filename.endswith((".py", ".js", ".ts", ".sh", ".ps1", ".json", ".yaml", ".yml", ".html", ".css"))
+            if literal_content_match:
+                content_to_write = literal_content_match.group(1).strip().strip("'\"")
+            else:
+                try:
+                    gen_prompt = (
+                        f"User request: '{message}'\n\n"
+                        + (
+                            "Generate ONLY the clean, production-ready code requested by the user inside a standard markdown code block. "
+                            if is_code_file
+                            else "Generate ONLY the clean plain-text file content requested by the user. "
+                        )
+                        + "Do NOT include conversational introductory or concluding text."
+                    )
+                    provider_req = LLMRequest(
+                        messages=[LLMMessage(role="user", content=gen_prompt, image_data=image_data)],
+                        system_instruction=SYSTEM_INSTRUCTION,
+                        image_data=image_data,
+                        enable_grounding=False,
+                    )
+                    llm_resp = self.provider.generate(provider_req)
+                    if llm_resp and getattr(llm_resp, "content", None):
+                        raw_text = llm_resp.content.strip()
+                        code_block_match = re.search(r"```(?:[a-zA-Z0-9_+-]+)?\n(.*?)```", raw_text, re.DOTALL)
+                        if code_block_match:
+                            content_to_write = code_block_match.group(1).strip()
+                        elif raw_text and raw_text != "A useful response.":
+                            content_to_write = raw_text
+                except Exception:
+                    pass
 
             if not content_to_write and "fibonacci" in clean_lower:
                 content_to_write = (
@@ -1154,14 +1199,15 @@ class ChatAgent:
                     ToolExecutionRequest(name="system.file_write", arguments={"path": str(target_filepath), "content": content_to_write})
                 )
                 if result.success:
+                    fence_lang = "python" if filename.endswith(".py") else ""
+                    item_desc = "Python code" if filename.endswith(".py") else "file"
                     return ChatResponse(
                         intent="task_request",
                         message=(
-                            f"I have written the Python code and successfully created the file named `{filename}` "
+                            f"I have written the {item_desc} and successfully created the file named `{filename}` "
                             f"in your {dest_dir.name} directory (`{target_filepath}`), sir.\n\n"
-                            f"Here is the code placed inside the file:\n\n"
-                            f"```python\n{content_to_write}\n```\n\n"
-                            "Let me know if you would like me to execute it for you, sir."
+                            f"Here is the content placed inside the file:\n\n"
+                            f"```{fence_lang}\n{content_to_write}\n```"
                         ),
                         actions=[
                             ActionExecutionRecord(

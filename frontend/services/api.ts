@@ -8,27 +8,17 @@ import type {
   SystemVitals,
 } from "@/types";
 import { getSupabaseAccessToken } from "@/services/supabase";
+import {
+  buildNetworkErrorMessage,
+  isRemoteApiOrigin,
+  mapHttpErrorMessage,
+  normalizeApiBaseUrl,
+  resolveCandidateApiBaseUrls,
+} from "./api-utils";
 
-const configuredApiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.trim().replace(/\/+$/, "");
-const isRemoteApiConfigured = Boolean(
-  configuredApiBaseUrl &&
-    !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configuredApiBaseUrl),
-);
-
-const CANDIDATE_API_BASE_URLS = Array.from(
-  new Set(
-    (isRemoteApiConfigured
-      ? [configuredApiBaseUrl]
-      : [
-          configuredApiBaseUrl,
-          "http://127.0.0.1:8000",
-          "http://127.0.0.1:8001",
-          "http://localhost:8000",
-          "http://localhost:8001",
-        ]
-    ).filter(Boolean) as string[],
-  ),
-);
+const configuredApiBaseUrl = normalizeApiBaseUrl(process.env.NEXT_PUBLIC_API_BASE_URL);
+const isRemoteApiConfigured = isRemoteApiOrigin(configuredApiBaseUrl);
+const CANDIDATE_API_BASE_URLS = resolveCandidateApiBaseUrls(configuredApiBaseUrl);
 
 let activeApiBaseUrl: string =
   configuredApiBaseUrl || "http://127.0.0.1:8000";
@@ -131,9 +121,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response) {
     throw new ApiError(
       0,
-      isRemoteApiConfigured
-        ? `The ATLAS neural backend at ${activeApiBaseUrl} is unreachable right now, sir. Please verify the deployment service status.`
-        : "The ATLAS neural backend appears to be offline or unreachable on ports 8000 and 8001, sir. Please start the backend service via 'run_backend.ps1' or 'python -m uvicorn backend.app.main:app'.",
+      buildNetworkErrorMessage(activeApiBaseUrl, isRemoteApiConfigured),
       "network_error",
     );
   }
@@ -146,23 +134,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const retryAfterHeader = response.headers.get("Retry-After");
     const retryAfter = retryAfterHeader ? parseInt(retryAfterHeader, 10) : undefined;
     const code = body?.error?.code ?? (response.status === 429 ? "rate_limit_exceeded" : "api_error");
-
-    let message = body?.error?.message;
-    if (!message) {
-      if (response.status === 429) {
-        message = retryAfter && !isNaN(retryAfter)
-          ? `Rate limit reached. Please wait ${retryAfter} seconds before trying again.`
-          : "Too many requests. Please wait a moment before trying again.";
-      } else if (response.status === 401) {
-        message = "Authentication is required to perform this action.";
-      } else if (response.status === 403) {
-        message = "You do not have permission to perform this action.";
-      } else if (response.status === 413) {
-        message = "Request payload exceeds maximum allowed size.";
-      } else {
-        message = "The ATLAS backend is unavailable right now.";
-      }
-    }
+    const message = mapHttpErrorMessage(response.status, body?.error?.message, retryAfter);
 
     throw new ApiError(
       response.status,
