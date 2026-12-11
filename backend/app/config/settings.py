@@ -1,18 +1,36 @@
+import json
 from pathlib import Path
-from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
 
 
+def _parse_string_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return []
+        if raw.startswith("["):
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(item).strip() for item in parsed if str(item).strip()]
+        return [part.strip() for part in raw.split(",") if part.strip()]
+    raise ValueError("Expected a list of strings or a comma-separated string.")
+
+
 class Settings(BaseSettings):
     app_name: str = "ATLAS"
     app_version: str = "0.1.0"
-    environment: str = "development"
+    environment: str = Field(
+        default="development",
+        validation_alias=AliasChoices("environment", "app_env"),
+    )
     debug: bool = True
     log_level: LogLevel = "INFO"
 
@@ -92,9 +110,9 @@ class Settings(BaseSettings):
     rate_limit_unauthenticated_default: str = "60/minute"
 
     trust_proxy_headers: bool = False
-    trusted_proxies: list[str] = ["127.0.0.1", "::1"]
+    trusted_proxies: Annotated[list[str], NoDecode] = ["127.0.0.1", "::1"]
 
-    cors_allow_origins: list[str] = [
+    cors_allow_origins: Annotated[list[str], NoDecode] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "http://172.22.29.152:3000",
@@ -102,10 +120,16 @@ class Settings(BaseSettings):
     enable_hsts: bool = False
     max_request_body_bytes: int = 1_048_576  # 1 MB
 
+    @field_validator("trusted_proxies", "cors_allow_origins", mode="before")
+    @classmethod
+    def parse_list_setting(cls, value: Any) -> list[str]:
+        return _parse_string_list(value)
+
     model_config = SettingsConfigDict(
         env_file=(str(Path(__file__).resolve().parent.parent.parent / ".env"), "backend/.env", ".env"),
         env_file_encoding="utf-8",
         case_sensitive=False,
+        populate_by_name=True,
         extra="ignore",
     )
 

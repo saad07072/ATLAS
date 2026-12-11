@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+.env
+.env.*
+!.env.example
+.git
+*.log
+.DS_Store
+Thumbs.db

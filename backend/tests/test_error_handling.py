@@ -215,3 +215,32 @@ class ErrorHandlingTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertTrue(any("Starting ATLAS" in line for line in captured.output))
+
+    async def test_readiness_endpoint_returns_deployment_status(self) -> None:
+        status, body = await request(application, "/health/ready")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body["status"], "ready")
+        self.assertEqual(body["service"], settings.app_name)
+        self.assertEqual(body["version"], settings.app_version)
+        self.assertIn("database_configured", body)
+        self.assertIn("supabase_auth_configured", body)
+
+    async def test_settings_accepts_app_env_and_comma_separated_cors(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "APP_ENV": "production",
+                "CORS_ALLOW_ORIGINS": "https://atlas.example.com, https://app.example.com",
+                "TRUSTED_PROXIES": "10.0.0.1,10.0.0.2",
+            },
+            clear=True,
+        ):
+            configured = Settings(_env_file=None)
+
+        self.assertEqual(configured.environment, "production")
+        self.assertEqual(
+            configured.cors_allow_origins,
+            ["https://atlas.example.com", "https://app.example.com"],
+        )
+        self.assertEqual(configured.trusted_proxies, ["10.0.0.1", "10.0.0.2"])
