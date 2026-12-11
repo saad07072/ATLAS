@@ -732,8 +732,34 @@ class LiveSearchTool(Tool):
                 import xml.etree.ElementTree as ET
                 cric_root = ET.fromstring(cric_data)
                 
-                # Extract search tokens from user query
-                tokens = [t for t in re.findall(r'[a-zA-Z]+', q_lower) if len(t) > 2 and t not in ('score', 'match', 'today', 'give', 'mean', 'live', 'scorecard', 'versus', 'the', 'not')]
+                # Extract meaningful search tokens (stop-word filtered, team aliases expanded)
+                stop_words = {
+                    "score", "match", "today", "give", "mean", "live", "scorecard",
+                    "versus", "the", "not", "what", "current", "latest", "test",
+                    "odi", "t20", "ipl", "cricket", "wicket", "show", "tell", "about",
+                    "please", "for", "and", "with", "any", "are", "from", "this",
+                }
+                team_aliases = {
+                    "ind": "india",
+                    "nz": "new zealand",
+                    "aus": "australia",
+                    "eng": "england",
+                    "sa": "south africa",
+                    "pak": "pakistan",
+                    "sl": "sri lanka",
+                    "wi": "west indies",
+                    "ban": "bangladesh",
+                }
+                tokens: list[str] = []
+                for raw_tok in re.findall(r"[a-zA-Z]+", q_lower):
+                    if raw_tok in stop_words:
+                        continue
+                    mapped = team_aliases.get(raw_tok)
+                    if mapped:
+                        tokens.extend(mapped.split())
+                    elif len(raw_tok) > 2:
+                        tokens.append(raw_tok)
+                tokens = list(dict.fromkeys(tokens))
                 
                 matched_items = []
                 for item in cric_root.findall(".//item"):

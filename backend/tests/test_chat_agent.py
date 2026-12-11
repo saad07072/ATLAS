@@ -889,6 +889,73 @@ class ChatAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp_brief.intent, "task_request")
         self.assertEqual(resp_brief.actions[0].tool, "system.executive_briefing")
 
+    def test_file_read_resolves_downloads_folder_and_reports_missing_truthfully(self) -> None:
+        from pathlib import Path
+        from backend.app.tools.models import ToolExecutionMetadata, ToolResult
+
+        tool_executor = Mock()
+        tool_executor.registry._tools = {"system.file_read": Mock()}
+        tool_executor.execute.side_effect = [
+            ToolResult(
+                tool_name="system.file_read",
+                success=True,
+                output={"content": "hello atlas verified"},
+                metadata=ToolExecutionMetadata(duration_ms=2.0),
+            ),
+            ToolResult(
+                tool_name="system.file_read",
+                success=True,
+                output={"content": "File not found: missing.txt"},
+                metadata=ToolExecutionMetadata(duration_ms=2.0),
+            ),
+        ]
+        agent = ChatAgent(self.provider, tool_executor=tool_executor)
+
+        ok_resp = agent.respond(ChatRequest(message="read the file notes_benchmark.txt in downloads"))
+        called_req = tool_executor.execute.call_args_list[0][0][0]
+        self.assertEqual(
+            Path(called_req.arguments["path"]),
+            Path.home() / "Downloads" / "notes_benchmark.txt",
+        )
+        self.assertEqual(ok_resp.actions[0].status, "success")
+        self.assertTrue(ok_resp.actions[0].verified)
+        self.assertIn("hello atlas verified", ok_resp.message)
+
+        missing_resp = agent.respond(ChatRequest(message="read file missing.txt"))
+        self.assertEqual(missing_resp.actions[0].status, "failed")
+        self.assertFalse(missing_resp.actions[0].verified)
+        self.assertIn("unable to read", missing_resp.message.lower())
+
+    def test_natural_language_file_creation_literal_text_and_path_containment(self) -> None:
+        from pathlib import Path
+        from backend.app.tools.models import ToolExecutionMetadata, ToolResult
+
+        tool_executor = Mock()
+        tool_executor.registry._tools = {"system.file_write": Mock()}
+        tool_executor.execute.return_value = ToolResult(
+            tool_name="system.file_write",
+            success=True,
+            output={"status": "success", "path": "ok"},
+            metadata=ToolExecutionMetadata(duration_ms=2.0),
+        )
+        agent = ChatAgent(self.provider, tool_executor=tool_executor)
+
+        resp = agent.respond(
+            ChatRequest(
+                message="create a text file named ../../evil.txt in downloads with the content hello atlas verified"
+            )
+        )
+        self.provider.generate.assert_not_called()
+        called_req = tool_executor.execute.call_args[0][0]
+        written_path = Path(called_req.arguments["path"]).resolve()
+        self.assertTrue(written_path.is_relative_to((Path.home() / "Downloads").resolve()))
+        self.assertEqual(written_path.name, "output.txt")
+        self.assertEqual(called_req.arguments["content"], "hello atlas verified")
+        self.assertEqual(resp.actions[0].tool, "system.file_write")
+        self.assertTrue(resp.actions[0].verified)
+        self.assertNotIn("Python code", resp.message)
+        self.assertNotIn("```python", resp.message)
+
 
 if __name__ == "__main__":
     unittest.main()

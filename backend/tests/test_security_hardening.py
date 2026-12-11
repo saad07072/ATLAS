@@ -379,6 +379,30 @@ class SecurityHardeningTests(unittest.TestCase):
             self.assertEqual(res_g.status_code, 200)
             self.assertFalse(res_g.json()["actions_enabled"])
 
+    # 6. System Route Authentication Boundary
+    def test_system_routes_require_authentication(self) -> None:
+        from backend.app.main import app as main_app
+
+        protected_probes = [
+            ("GET", "/api/v1/system/vitals", None),
+            ("GET", "/api/v1/system/macros", None),
+            ("POST", "/api/v1/system/macros/record", {"action": "start", "macro_name": "m"}),
+            ("GET", "/api/v1/system/browser/cdp/status", None),
+            ("POST", "/api/v1/system/browser/cdp/launch", {"port": 9222}),
+            ("POST", "/api/v1/system/browser/cdp/tabs/tab1/eval", {"expression": "1+1"}),
+            ("GET", "/api/v1/system/tts/status", None),
+            ("POST", "/api/v1/system/tts", {"text": "hello", "voice_preset": "browser"}),
+        ]
+
+        with TestClient(main_app) as client:
+            for method, path, payload in protected_probes:
+                with self.subTest(method=method, path=path):
+                    if method == "GET":
+                        res = client.get(path)
+                    else:
+                        res = client.post(path, json=payload)
+                    self.assertEqual(res.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()
