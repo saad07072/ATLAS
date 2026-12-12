@@ -82,6 +82,20 @@ class WebOpenTool(Tool):
         target = arguments.url.strip()
         lower = target.lower().strip("/")
 
+        # Reject unsafe URI schemes and shell metacharacters before normalization
+        if any(ch in target for ch in ('"', "'", "`", "\n", "\r", "\0", "&", "|", ";", "<", ">")):
+            return WebOpenOutput(
+                status="failed",
+                url=target,
+                message="Rejected unsafe URL containing disallowed characters.",
+            )
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not lower.startswith(("http://", "https://")):
+            return WebOpenOutput(
+                status="failed",
+                url=target,
+                message="Rejected unsupported URL scheme; only http and https are allowed.",
+            )
+
         # Resolve aliases
         if lower in self._ALIASES:
             target = self._ALIASES[lower]
@@ -92,13 +106,30 @@ class WebOpenTool(Tool):
         elif not target.startswith(("http://", "https://")):
             if "." in target and " " not in target:
                 target = f"https://{target}"
-            else:
+            elif " " not in target:
                 target = f"https://www.{lower}.com"
+            else:
+                return WebOpenOutput(
+                    status="failed",
+                    url=target,
+                    message="Rejected malformed URL containing whitespace.",
+                )
+
+        parsed = urllib.parse.urlparse(target)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or any(c.isspace() for c in target):
+            return WebOpenOutput(
+                status="failed",
+                url=target,
+                message="Rejected invalid HTTP/HTTPS URL.",
+            )
 
         try:
             if sys.platform == "win32":
                 try:
-                    subprocess.Popen(f'start "" "{target}"', shell=True)
+                    subprocess.Popen(
+                        ["rundll32", "url.dll,FileProtocolHandler", target],
+                        shell=False,
+                    )
                 except Exception:
                     webbrowser.open(target, new=2, autoraise=True)
             else:
@@ -425,11 +456,31 @@ class SystemCommandTool(Tool):
     permission_id = "system.run_command"
     risk_level = "low"
 
+    _DESTRUCTIVE_PATTERNS = (
+        re.compile(r"(?i)\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|~|\*|[a-z]:\\)"),
+        re.compile(r"(?i)\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+(/|~|\*|[a-z]:\\)"),
+        re.compile(r"(?i)\b(?:del|erase)\s+.*(?:/s|/q)"),
+        re.compile(r"(?i)\b(?:rd|rmdir)\s+.*(?:/s)"),
+        re.compile(r"(?i)\bremove-item\b.*-recurse.*-force"),
+        re.compile(r"(?i)\b(?:format|mkfs|diskpart|bcdedit)\b"),
+        re.compile(r"(?i)\b(?:shutdown|reboot|halt|poweroff)\b"),
+        re.compile(r"(?i)\breg\s+delete\b"),
+        re.compile(r":\(\)\s*\{\s*:\|:&\s*\}\s*;:"),
+    )
+
     def execute(self, arguments: BaseModel) -> BaseModel:
         if not isinstance(arguments, SystemCommandInput):
             raise TypeError("SystemCommandTool requires SystemCommandInput arguments.")
 
         cmd = arguments.command.strip()
+        if any(pattern.search(cmd) for pattern in self._DESTRUCTIVE_PATTERNS):
+            logger.warning("Blocked destructive system command attempt.")
+            return SystemCommandOutput(
+                command=cmd,
+                stdout="Blocked potentially destructive command for safety.",
+                exit_code=126,
+            )
+
         try:
             res = subprocess.run(
                 cmd,

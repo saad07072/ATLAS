@@ -695,6 +695,46 @@ class ToolFrameworkTests(unittest.TestCase):
             self.assertTrue(any("India 486/4" in h for h in res.headlines))
             self.assertFalse(any("Australia" in h for h in res.headlines))
 
+    def test_web_open_rejects_injection_and_unsafe_schemes(self) -> None:
+        import sys
+        from backend.app.tools.system_tools import WebOpenInput, WebOpenTool
+
+        tool = WebOpenTool()
+        for bad_url in (
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+            'https://example.com" & calc.exe',
+            "https://example.com;rm -rf /",
+        ):
+            out = tool.execute(WebOpenInput(url=bad_url))
+            self.assertEqual(out.status, "failed")
+
+        if sys.platform == "win32":
+            with unittest.mock.patch("subprocess.Popen") as mock_popen:
+                ok_out = tool.execute(WebOpenInput(url="https://example.com"))
+                self.assertEqual(ok_out.status, "success")
+                mock_popen.assert_called_once()
+                _, kwargs = mock_popen.call_args
+                self.assertFalse(kwargs.get("shell", False))
+
+    def test_system_command_blocks_destructive_commands(self) -> None:
+        from backend.app.tools.system_tools import SystemCommandInput, SystemCommandTool
+
+        tool = SystemCommandTool()
+        for dangerous in (
+            "rm -rf /",
+            "format C:",
+            "shutdown /s /t 0",
+            "Remove-Item -Recurse -Force C:\\Windows",
+        ):
+            out = tool.execute(SystemCommandInput(command=dangerous))
+            self.assertEqual(out.exit_code, 126)
+            self.assertIn("Blocked", out.stdout)
+
+        safe_out = tool.execute(SystemCommandInput(command="echo atlas_command_ok"))
+        self.assertEqual(safe_out.exit_code, 0)
+        self.assertIn("atlas_command_ok", safe_out.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
