@@ -16,6 +16,7 @@ from backend.app.agent.providers.base import LLMProvider, LLMResponse
 from backend.app.api.v1.chat import get_chat_agent, router as chat_router
 from backend.app.api.v1.github import router as github_router
 from backend.app.api.v1.google import router as google_router
+from backend.app.api.v1.system import router as system_router
 from backend.app.api.v1.workflows import router as workflows_router
 from backend.app.config.settings import settings
 from backend.app.conversations.models import ConversationRecord
@@ -402,6 +403,45 @@ class SecurityHardeningTests(unittest.TestCase):
                     else:
                         res = client.post(path, json=payload)
                     self.assertEqual(res.status_code, 401)
+
+    def test_system_routes_enforce_general_rate_limiting(self) -> None:
+        test_app = FastAPI()
+        register_exception_handlers(test_app)
+        test_app.include_router(system_router, prefix="/api/v1")
+        isolated_user = uuid4()
+        test_app.dependency_overrides[require_authenticated_user_id] = lambda: isolated_user
+        test_app.dependency_overrides[get_optional_authenticated_user_id] = lambda: isolated_user
+
+        mock_vitals = {
+            "cpu_percent": 12.5,
+            "memory_used_gb": 4.0,
+            "memory_total_gb": 16.0,
+            "memory_percent": 25.0,
+            "disk_free_gb": 100.0,
+            "disk_total_gb": 250.0,
+            "disk_percent": 60.0,
+            "battery_percent": 95,
+            "battery_plugged": "Plugged in",
+        }
+
+        with (
+            patch.object(settings, "rate_limit_authenticated_default", "2/minute"),
+            patch("backend.app.api.v1.system.get_system_vitals", return_value=mock_vitals),
+            TestClient(test_app) as client,
+        ):
+            res1 = client.get("/api/v1/system/vitals")
+            self.assertEqual(res1.status_code, 200)
+            self.assertEqual(res1.headers.get("X-RateLimit-Limit"), "2")
+            self.assertEqual(res1.headers.get("X-RateLimit-Remaining"), "1")
+
+            res2 = client.get("/api/v1/system/vitals")
+            self.assertEqual(res2.status_code, 200)
+            self.assertEqual(res2.headers.get("X-RateLimit-Remaining"), "0")
+
+            res3 = client.get("/api/v1/system/vitals")
+            self.assertEqual(res3.status_code, 429)
+            self.assertIn("Retry-After", res3.headers)
+            self.assertEqual(res3.json()["error"]["code"], "rate_limit_exceeded")
 
 
 if __name__ == "__main__":

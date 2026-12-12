@@ -1,6 +1,9 @@
+from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import JSONResponse
 
 from backend.app.conversations.errors import (
     ConversationNotFound,
@@ -11,11 +14,15 @@ from backend.app.conversations.models import (
     ConversationDeleteResponse,
     ConversationDetailResponse,
     ConversationListResponse,
+    ConversationMessage,
     ConversationRecord,
     ConversationRename,
 )
 from backend.app.conversations.runtime import get_conversation_service
-from backend.app.conversations.service import ConversationService
+from backend.app.conversations.service import (
+    MAX_MESSAGE_PAGE_SIZE,
+    ConversationService,
+)
 from backend.app.core.exceptions import ApplicationError
 from backend.app.security.identity import require_authenticated_user_id
 
@@ -83,6 +90,78 @@ def get_conversation(
         raise _not_found() from exc
     except ConversationStoreUnavailable as exc:
         raise _store_error() from exc
+
+
+@router.get("/{conversation_id}/export")
+def export_conversation(
+    conversation_id: UUID,
+    format: Literal["markdown", "json"] = Query(default="markdown"),
+    user_id: UUID = Depends(require_authenticated_user_id),
+    service: ConversationService = Depends(get_conversation_service),
+) -> Response:
+    """Exports an authenticated user's conversation transcript as Markdown or JSON."""
+    messages: list[ConversationMessage] = []
+    conversation: ConversationRecord | None = None
+    offset = 0
+    max_pages = 10
+    try:
+        for _ in range(max_pages):
+            page_conv, page_messages, has_more = service.get(
+                str(user_id),
+                str(conversation_id),
+                message_limit=MAX_MESSAGE_PAGE_SIZE,
+                message_offset=offset,
+            )
+            conversation = page_conv
+            messages.extend(page_messages)
+            if not has_more or not page_messages:
+                break
+            offset += len(page_messages)
+    except ConversationNotFound as exc:
+        raise _not_found() from exc
+    except ConversationStoreUnavailable as exc:
+        raise _store_error() from exc
+
+    if conversation is None:  # pragma: no cover - defensive guard
+        raise _not_found()
+
+    exported_at = datetime.now(timezone.utc).isoformat()
+    if format == "json":
+        payload = {
+            "conversation": conversation.model_dump(mode="json"),
+            "messages": [msg.model_dump(mode="json") for msg in messages],
+            "exported_at": exported_at,
+        }
+        return JSONResponse(
+            content=payload,
+            headers={
+                "Content-Disposition": f'attachment; filename="atlas-conversation-{conversation.id}.json"'
+            },
+        )
+
+    lines = [
+        f"# {conversation.title}",
+        "",
+        f"- **Conversation ID:** `{conversation.id}`",
+        f"- **Exported At:** `{exported_at}`",
+        "",
+        "---",
+        "",
+    ]
+    for msg in messages:
+        speaker = "User" if msg.role == "user" else "ATLAS"
+        lines.append(f"### {speaker} ({msg.created_at.isoformat()})")
+        lines.append("")
+        lines.append(msg.content)
+        lines.append("")
+
+    return Response(
+        content="\n".join(lines),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="atlas-conversation-{conversation.id}.md"'
+        },
+    )
 
 
 @router.patch("/{conversation_id}", response_model=ConversationRecord)

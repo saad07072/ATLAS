@@ -221,12 +221,12 @@ def create_test_app(
     return app
 
 
-async def api_request(
+async def api_raw_request(
     app: FastAPI,
     method: str,
     path: str,
     body: dict[str, object] | None = None,
-) -> tuple[int, dict[str, object]]:
+) -> tuple[int, dict[str, str], bytes]:
     parsed = urlsplit(path)
     encoded_body = json.dumps(body).encode() if body is not None else b""
     scope: Scope = {
@@ -257,16 +257,31 @@ async def api_request(
         messages.append(message)
 
     await app(scope, receive, send)
-    status_code = next(
-        message["status"]
+    start_message = next(
+        message
         for message in messages
         if message["type"] == "http.response.start"
     )
+    status_code = int(start_message["status"])
+    headers = {
+        key.decode("latin1").lower(): value.decode("latin1")
+        for key, value in start_message.get("headers", [])
+    }
     response_body = b"".join(
         message.get("body", b"")
         for message in messages
         if message["type"] == "http.response.body"
     )
+    return status_code, headers, response_body
+
+
+async def api_request(
+    app: FastAPI,
+    method: str,
+    path: str,
+    body: dict[str, object] | None = None,
+) -> tuple[int, dict[str, object]]:
+    status_code, _, response_body = await api_raw_request(app, method, path, body)
     return status_code, json.loads(response_body) if response_body else {}
 
 
@@ -701,6 +716,55 @@ class ConversationApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status_code, 503)
         self.assertEqual(response["error"]["code"], "conversation_unavailable")
         self.assertNotIn("credentials", json.dumps(response))
+
+    async def test_export_conversation_markdown_and_json_with_tenant_isolation(self) -> None:
+        conversation = self.service.create(str(USER_A), "Export Title")
+        self.service.append_message(
+            str(USER_A),
+            conversation.id,
+            role="user",
+            content="Hello ATLAS",
+        )
+        self.service.append_message(
+            str(USER_A),
+            conversation.id,
+            role="assistant",
+            content="Hello Human",
+        )
+
+        md_status, md_headers, md_body = await api_raw_request(
+            self.app,
+            "GET",
+            f"/api/v1/conversations/{conversation.id}/export?format=markdown",
+        )
+        self.assertEqual(md_status, 200)
+        self.assertTrue(md_headers.get("content-type", "").startswith("text/markdown"))
+        self.assertIn(f"atlas-conversation-{conversation.id}.md", md_headers.get("content-disposition", ""))
+        md_text = md_body.decode("utf-8")
+        self.assertIn("# Export Title", md_text)
+        self.assertIn("Hello ATLAS", md_text)
+        self.assertIn("Hello Human", md_text)
+
+        json_status, json_headers, json_body = await api_raw_request(
+            self.app,
+            "GET",
+            f"/api/v1/conversations/{conversation.id}/export?format=json",
+        )
+        self.assertEqual(json_status, 200)
+        self.assertIn(f"atlas-conversation-{conversation.id}.json", json_headers.get("content-disposition", ""))
+        payload = json.loads(json_body)
+        self.assertEqual(payload["conversation"]["id"], conversation.id)
+        self.assertEqual([m["content"] for m in payload["messages"]], ["Hello ATLAS", "Hello Human"])
+        self.assertIn("exported_at", payload)
+
+        other_conversation = self.service.create(str(USER_B), "Private Chat")
+        other_status, other_response = await api_request(
+            self.app,
+            "GET",
+            f"/api/v1/conversations/{other_conversation.id}/export?format=json",
+        )
+        self.assertEqual(other_status, 404)
+        self.assertEqual(other_response["error"]["code"], "conversation_not_found")
 
 
 class PostgresConversationRepositoryTests(unittest.TestCase):
