@@ -217,14 +217,34 @@ class ErrorHandlingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("Starting ATLAS" in line for line in captured.output))
 
     async def test_readiness_endpoint_returns_deployment_status(self) -> None:
-        status, body = await request(application, "/health/ready")
+        from backend.app.api import health as health_module
 
-        self.assertEqual(status, 200)
-        self.assertEqual(body["status"], "ready")
-        self.assertEqual(body["service"], settings.app_name)
-        self.assertEqual(body["version"], settings.app_version)
-        self.assertIn("database_configured", body)
-        self.assertIn("supabase_auth_configured", body)
+        with patch.object(health_module.settings, "database_url", None):
+            status_mem, body_mem = await request(application, "/health/ready")
+        self.assertEqual(status_mem, 200)
+        self.assertEqual(body_mem["status"], "ready")
+        self.assertFalse(body_mem["database_configured"])
+        self.assertIsNone(body_mem["database_connected"])
+
+        with (
+            patch.object(health_module.settings, "database_url", "postgresql://mock/db"),
+            patch.object(health_module, "check_database_connection", return_value=True),
+        ):
+            status_ok, body_ok = await request(application, "/health/ready")
+        self.assertEqual(status_ok, 200)
+        self.assertEqual(body_ok["status"], "ready")
+        self.assertTrue(body_ok["database_configured"])
+        self.assertTrue(body_ok["database_connected"])
+
+        with (
+            patch.object(health_module.settings, "database_url", "postgresql://mock/db"),
+            patch.object(health_module, "check_database_connection", return_value=False),
+        ):
+            status_deg, body_deg = await request(application, "/health/ready")
+        self.assertEqual(status_deg, 503)
+        self.assertEqual(body_deg["status"], "degraded")
+        self.assertTrue(body_deg["database_configured"])
+        self.assertFalse(body_deg["database_connected"])
 
     async def test_settings_accepts_app_env_and_comma_separated_cors(self) -> None:
         with patch.dict(
