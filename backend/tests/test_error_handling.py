@@ -244,3 +244,23 @@ class ErrorHandlingTests(unittest.IsolatedAsyncioTestCase):
             ["https://atlas.example.com", "https://app.example.com"],
         )
         self.assertEqual(configured.trusted_proxies, ["10.0.0.1", "10.0.0.2"])
+
+    async def test_request_id_middleware_propagates_and_sanitizes_headers(self) -> None:
+        from fastapi.testclient import TestClient
+        from backend.app.core.logging_config import SensitiveDataRedactingFormatter, get_request_id
+
+        with TestClient(application) as client:
+            res_auto = client.get("/health")
+            self.assertEqual(res_auto.status_code, 200)
+            self.assertTrue(res_auto.headers.get("X-Request-ID"))
+
+            res_echo = client.get("/health", headers={"X-Request-ID": "trace-abc-123"})
+            self.assertEqual(res_echo.headers.get("X-Request-ID"), "trace-abc-123")
+
+            res_sanitized = client.get("/health", headers={"X-Request-ID": "bad header value!"})
+            self.assertNotEqual(res_sanitized.headers.get("X-Request-ID"), "bad header value!")
+
+        self.assertEqual(get_request_id(), "-")
+        formatter = SensitiveDataRedactingFormatter("%(levelname)s [%(request_id)s] %(message)s")
+        rec = logging.LogRecord("test", logging.INFO, "x.py", 1, "ok", (), None)
+        self.assertEqual(formatter.format(rec), "INFO [-] ok")

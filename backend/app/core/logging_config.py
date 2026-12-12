@@ -1,9 +1,32 @@
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
 import logging
 import re
 
-LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+_request_id_var: ContextVar[str] = ContextVar("atlas_request_id", default="-")
+LOG_FORMAT = "%(asctime)s %(levelname)s [%(request_id)s] %(name)s %(message)s"
+
+
+def get_request_id() -> str:
+    return _request_id_var.get()
+
+
+def set_request_id(request_id: str) -> Token[str]:
+    return _request_id_var.set(request_id)
+
+
+def reset_request_id(token: Token[str]) -> None:
+    _request_id_var.reset(token)
+
+
+class RequestIdLogFilter(logging.Filter):
+    """Injects the current request correlation ID into log records."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not hasattr(record, "request_id"):
+            record.request_id = get_request_id()
+        return True
 
 # Compiled regexes for high-performance log redaction
 REDACTION_PATTERNS = [
@@ -37,6 +60,8 @@ class SensitiveDataRedactingFormatter(logging.Formatter):
     """Logging formatter that automatically redacts credentials and tokens."""
 
     def format(self, record: logging.LogRecord) -> str:
+        if not hasattr(record, "request_id"):
+            record.request_id = get_request_id()
         original = super().format(record)
         return redact_sensitive_text(original)
 
@@ -52,5 +77,8 @@ def configure_logging(level_name: str) -> None:
         root_logger.addHandler(logging.StreamHandler())
 
     formatter = SensitiveDataRedactingFormatter(LOG_FORMAT)
+    req_filter = RequestIdLogFilter()
     for handler in root_logger.handlers:
         handler.setFormatter(formatter)
+        if not any(isinstance(f, RequestIdLogFilter) for f in handler.filters):
+            handler.addFilter(req_filter)

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Awaitable, Callable
+from uuid import uuid4
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
@@ -9,8 +11,10 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from backend.app.config.settings import settings
+from backend.app.core.logging_config import reset_request_id, set_request_id
 
 logger = logging.getLogger(__name__)
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -138,4 +142,43 @@ class RequestSizeLimitMiddleware:
 class PayloadTooLargeException(Exception):
     """Internal sentinel exception when streaming body exceeds maximum allowed bytes."""
     pass
+
+
+class RequestIDMiddleware:
+    """
+    Pure ASGI middleware attaching a unique correlation ID to every request/response
+    and propagating it via logging ContextVar for end-to-end trace correlation.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        inbound_id = ""
+        for name, value in scope.get("headers", []):
+            if name.lower() == b"x-request-id":
+                candidate = value.decode("latin1").strip()
+                if _SAFE_REQUEST_ID.match(candidate):
+                    inbound_id = candidate
+                break
+
+        request_id = inbound_id or str(uuid4())
+        token = set_request_id(request_id)
+
+        async def send_with_request_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                if not any(k.lower() == b"x-request-id" for k, _ in headers):
+                    headers.append((b"x-request-id", request_id.encode("ascii")))
+                message["headers"] = headers
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            reset_request_id(token)
 
