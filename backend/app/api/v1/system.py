@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.security.identity import require_authenticated_user_id
+from backend.app.security.rate_limit import rate_limit_general
 from backend.app.tools.browser_cdp import browser_cdp_manager
 from backend.app.tools.macro_manager import macro_manager
 from backend.app.tools.system_tools import get_system_vitals
@@ -10,7 +11,10 @@ from backend.app.tools.system_tools import get_system_vitals
 router = APIRouter(
     prefix="/system",
     tags=["system"],
-    dependencies=[Depends(require_authenticated_user_id)],
+    dependencies=[
+        Depends(require_authenticated_user_id),
+        Depends(rate_limit_general),
+    ],
 )
 
 
