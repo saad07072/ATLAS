@@ -735,6 +735,67 @@ class ToolFrameworkTests(unittest.TestCase):
         self.assertEqual(safe_out.exit_code, 0)
         self.assertIn("atlas_command_ok", safe_out.stdout)
 
+    def test_ttl_cache_expiration_and_lru_eviction(self) -> None:
+        from backend.app.core.cache import TTLCache
+
+        cache: TTLCache[str] = TTLCache(ttl_seconds=10.0, max_size=2)
+        cache.set("a", "alpha", now=100.0)
+        cache.set("b", "beta", now=101.0)
+        self.assertEqual(cache.get("a", now=102.0), "alpha")
+
+        # Inserting "c" should evict least-recently-used "b" since "a" was just touched
+        cache.set("c", "gamma", now=103.0)
+        self.assertIsNone(cache.get("b", now=104.0))
+        self.assertEqual(cache.get("a", now=105.0), "alpha")
+        self.assertIsNone(cache.get("a", now=111.0))  # Expired after 100+10
+
+    def test_live_search_and_weather_use_ttl_cache(self) -> None:
+        import json
+        from backend.app.tools.system_tools import (
+            LiveSearchInput,
+            LiveSearchTool,
+            WeatherInput,
+            WeatherTool,
+            clear_live_caches,
+        )
+
+        clear_live_caches()
+        call_count = {"urls": 0}
+
+        def fake_urlopen(req, timeout=3.0):
+            call_count["urls"] += 1
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            resp = Mock()
+            if "geocoding-api" in url:
+                payload = {"results": [{"name": "Tokyo", "latitude": 35.68, "longitude": 139.76}]}
+                resp.read.return_value = json.dumps(payload).encode("utf-8")
+            elif "open-meteo.com" in url:
+                payload = {"current": {"temperature_2m": 15.2, "relative_humidity_2m": 60, "weather_code": 1, "wind_speed_10m": 8.0}}
+                resp.read.return_value = json.dumps(payload).encode("utf-8")
+            else:
+                resp.read.return_value = b"<rss><channel><item><title>AI Breakthrough - News</title></item></channel></rss>"
+            resp.__enter__ = Mock(return_value=resp)
+            resp.__exit__ = Mock(return_value=None)
+            return resp
+
+        try:
+            with unittest.mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                w_tool = WeatherTool()
+                w1 = w_tool.execute(WeatherInput(location="Tokyo"))
+                w2 = w_tool.execute(WeatherInput(location="tokyo"))
+                self.assertEqual(w1.temperature_c, 15.2)
+                self.assertEqual(w2.temperature_c, 15.2)
+                self.assertEqual(call_count["urls"], 2)  # 1 geocode + 1 forecast only
+
+                s_tool = LiveSearchTool()
+                s1 = s_tool.execute(LiveSearchInput(query="AI news cache test"))
+                s2 = s_tool.execute(LiveSearchInput(query="ai news cache test"))
+                self.assertIn("AI Breakthrough", s1.summary)
+                self.assertEqual(s1.summary, s2.summary)
+                self.assertEqual(call_count["urls"], 3)  # Only 1 RSS fetch for 2 calls
+        finally:
+            clear_live_caches()
+
 
 if __name__ == "__main__":
     unittest.main()

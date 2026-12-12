@@ -18,9 +18,18 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.core.cache import TTLCache
 from backend.app.tools.base import Tool
 
 logger = logging.getLogger(__name__)
+_WEATHER_CACHE: TTLCache[WeatherOutput] = TTLCache(ttl_seconds=300.0, max_size=256)
+_LIVE_SEARCH_CACHE: TTLCache[LiveSearchOutput] = TTLCache(ttl_seconds=45.0, max_size=256)
+
+
+def clear_live_caches() -> None:
+    """Clears weather and live search TTL caches."""
+    _WEATHER_CACHE.clear()
+    _LIVE_SEARCH_CACHE.clear()
 
 
 # ==============================================================================
@@ -209,6 +218,11 @@ class WeatherTool(Tool):
             raise TypeError("WeatherTool requires WeatherInput arguments.")
 
         place = arguments.location.strip()
+        cache_key = place.lower()
+        cached = _WEATHER_CACHE.get(cache_key)
+        if cached is not None:
+            return cached.model_copy()
+
         encoded_name = urllib.parse.quote(place)
 
         # 1. Geocoding
@@ -250,7 +264,7 @@ class WeatherTool(Tool):
             condition = self._WMO_CODES.get(code, "Clear")
 
             summary = f"{city_name}: {temp}°C, {condition}, {humidity}% humidity, wind {wind} km/h."
-            return WeatherOutput(
+            result = WeatherOutput(
                 location=city_name,
                 temperature_c=temp,
                 condition=condition,
@@ -258,6 +272,8 @@ class WeatherTool(Tool):
                 wind_kmh=wind,
                 summary=summary,
             )
+            _WEATHER_CACHE.set(cache_key, result)
+            return result
         except Exception as exc:
             logger.warning("Weather fetch failed for %s: %s", place, exc)
             return WeatherOutput(
@@ -765,12 +781,16 @@ class LiveSearchTool(Tool):
 
         query = arguments.query.strip()
         q_lower = query.lower()
+        cached = _LIVE_SEARCH_CACHE.get(q_lower)
+        if cached is not None:
+            return cached.model_copy()
+
         encoded = urllib.parse.quote(query)
         headlines: list[str] = []
         sources: list[dict[str, str]] = []
 
         # 0. Live Sports Feed: Cricinfo RSS for real-time live match scores and scorecards
-        cricket_keywords = ("cricket", "score", "match", "wicket", "test", "t20", "ipl", "odi", "india", "versus", "vs", "scorecard")
+        cricket_keywords = ("cricket", "score", "match", "wicket", "test match", "t20", "ipl", "odi", "india", "versus", "vs", "scorecard")
         if any(kw in q_lower for kw in cricket_keywords):
             try:
                 cricinfo_url = "https://static.cricinfo.com/rss/livescores.xml"
@@ -894,7 +914,7 @@ class LiveSearchTool(Tool):
         if headlines:
             summary_bullet = "; ".join(headlines[:3])
             summary = f"Live update verified for '{query}', sir: {summary_bullet}"
-            return LiveSearchOutput(
+            result = LiveSearchOutput(
                 status="success",
                 query=query,
                 summary=summary,
@@ -902,6 +922,8 @@ class LiveSearchTool(Tool):
                 sources=sources,
                 verified=True,
             )
+            _LIVE_SEARCH_CACHE.set(q_lower, result)
+            return result
 
         return LiveSearchOutput(
             status="success",
