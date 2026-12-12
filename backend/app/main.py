@@ -14,6 +14,7 @@ from backend.app.core.error_handlers import register_exception_handlers
 from backend.app.core.logging_config import configure_logging
 
 from backend.app.core.security_middleware import (
+    RequestIDMiddleware,
     RequestSizeLimitMiddleware,
     SecurityHeadersMiddleware,
 )
@@ -56,8 +57,12 @@ app.add_middleware(
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|172\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
+
+# Request correlation ID (outermost wrapper)
+app.add_middleware(RequestIDMiddleware)
 
 
 @app.middleware("http")
