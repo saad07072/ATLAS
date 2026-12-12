@@ -67,7 +67,7 @@ Unconstrained LLM agents fail in real-world workflows through "hallucinate-then-
 
 ### Neural Reasoning, Grounding & Live Telemetry
 - **Gemini Neural Core & Resilient Fallback:** Powered by `google-genai` (`gemini-flash-latest` default, configurable via `GEMINI_MODEL`) with automatic model fallback (`gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.8-flash`), retry handling, and optional `LocalOfflineProvider` / Ollama offline mode.
-- **Continuous Live Web & Sports Grounding:** Integrates Google Search grounding, **ESPNcricinfo live cricket scorecard RSS** (`static.cricinfo.com/rss/livescores.xml`), Google News RSS, DuckDuckGo Instant Answer, and **live weather** (`weather.get`) with Gemini briefing synthesis.
+- **Continuous Live Web & Sports Grounding:** Integrates Google Search grounding, **ESPNcricinfo live cricket scorecard RSS** (`static.cricinfo.com/rss/livescores.xml`), Google News RSS, DuckDuckGo Instant Answer, and **live weather** (`weather.get`) backed by a bounded thread-safe LRU + TTL cache (`backend/app/core/cache.py`: 45s live search, 300s weather) with Gemini briefing synthesis.
 - **Multimodal Screen Vision (`screen.inspect`):** Inspects shared desktop screen captures for OCR text extraction, code review, UI diagnostics, and stack-trace debugging.
 
 ### Autonomous Execution, Browser CDP & Desktop Companion
@@ -79,11 +79,11 @@ Unconstrained LLM agents fail in real-world workflows through "hallucinate-then-
 - **Browser-Native Neural Voice Engine:** W3C Web Speech API STT (`window.SpeechRecognition`) and TTS (`window.speechSynthesis`) with markdown cleaning (`cleanTextForSpeech`) and zero external audio dependencies.
 
 ### Stateful Platform, Governance & Integrations
-- **Multi-Turn Persistent Conversations & Hierarchical Memory:** Thread-isolated chat history and semantic/episodic/working memory stores with recency decay, relevance scoring, and secret redaction.
+- **Multi-Turn Persistent Conversations & Hierarchical Memory:** Thread-isolated chat history with owner-scoped Markdown/JSON export (`GET /api/v1/conversations/{id}/export?format=markdown|json`), plus semantic/episodic/working memory stores with recency decay, relevance scoring, and secret redaction.
 - **Deterministic DAG Workflow Engine:** Directed dependency execution, retry backoff, conditional skip cascades, rollbacks, and audit event logs.
-- **Live Supabase Cloud Persistence & RLS:** 5 PostgreSQL migrations (`atlas_conversations`, `atlas_conversation_messages`, `atlas_memories`, `atlas_workflows`, `atlas_workflow_steps`, `atlas_workflow_events`, `atlas_google_connections`, `atlas_google_oauth_states`) deployed and verified with Row-Level Security.
+- **Live Supabase Cloud Persistence & RLS:** 5 PostgreSQL migrations (`atlas_conversations`, `atlas_conversation_messages`, `atlas_memories`, `atlas_workflows`, `atlas_workflow_steps`, `atlas_workflow_events`, `atlas_google_connections`, `atlas_google_oauth_states`) deployed and verified with Row-Level Security, alongside live database readiness probing (`GET /health/ready` returning `200 ready` or `503 degraded`).
 - **Google Workspace & GitHub App Integrations:** OAuth2 consent flow with Fernet-encrypted token storage (Gmail/Calendar) and GitHub App JWT installation token exchange (repositories, issues, workflow runs); mutating external writes remain safely gated (`actions_enabled=False`) unless explicitly authorized.
-- **Production Security Middleware:** Sliding-window rate limiters per route, 1 MB request body limit (HTTP 413), security headers (HSTS, CSP, `X-Frame-Options: DENY`, `nosniff`), trusted reverse-proxy handling, and automated credential redaction in logs.
+- **Production Security & Observability Middleware:** End-to-end `X-Request-ID` request/log correlation (`RequestIDMiddleware` & `RequestIdLogFilter`), sliding-window rate limiters across all `/api/v1/*` routes (including `/api/v1/system/*`), 1 MB request body limit (HTTP 413), shell-free URL launch & destructive-command guardrails, security headers (HSTS, CSP, `X-Frame-Options: DENY`, `nosniff`), trusted reverse-proxy handling, and automated credential redaction in logs.
 
 ---
 
@@ -99,6 +99,7 @@ flowchart TD
     end
 
     subgraph Gateway["Security & Gateway Layer (FastAPI)"]
+        ReqID["X-Request-ID Correlation"]
         BodyGuard["Request Size Guard (1 MB)"]
         SecHeaders["Security Headers & HSTS"]
         RateLimiter["Sliding-Window Rate Limiter"]
@@ -109,7 +110,7 @@ flowchart TD
         API["REST Routers (/health, /health/ready, /api/v1/*)"]
         Agent["ChatAgent Orchestrator & Grounding Guardrails"]
         LLM["Gemini / Resilient / LocalOffline Provider"]
-        Tools["Tool Executor (Files, Vitals, Windows, Web, Weather, CDP, Macros)"]
+        Tools["Tool Executor & TTL Cache (Files, Vitals, Windows, Web, Weather, CDP, Macros)"]
         WF["DAG Workflow Engine & Permission Hash Verifier"]
         Mem["Memory & Conversation Services"]
     end
@@ -166,8 +167,8 @@ ATLAS/
 │   │   ├── agent/                        # ChatAgent, Gemini/Resilient/Local providers, prompts
 │   │   ├── api/                          # /health, /health/ready, and /api/v1/* endpoints
 │   │   ├── config/settings.py            # Strongly-typed settings & CORS/env validators
-│   │   ├── conversations/                # Persistent thread & message repositories
-│   │   ├── core/                         # Security middleware, error handlers, log redaction
+│   │   ├── conversations/                # Persistent thread, message repositories & export
+│   │   ├── core/                         # Request ID correlation, security middleware, TTL cache, error handlers, log redaction
 │   │   ├── database/                     # Psycopg connection helpers & RLS transaction context
 │   │   ├── evaluation/                   # 36-case deterministic reliability & safety harness
 │   │   ├── integrations/                 # Google Workspace OAuth2 & GitHub App clients
@@ -175,7 +176,7 @@ ATLAS/
 │   │   ├── security/                     # JWT/JWKS verifier, permissions, rate limiter
 │   │   ├── tools/                        # System, web, weather, file, CDP, and macro tools
 │   │   └── workflows/                    # DAG validator, engine, confirmation hash verification
-│   ├── tests/                            # 285 automated unit & integration tests (54 subtests)
+│   ├── tests/                            # 292 automated unit & integration tests (54 subtests)
 │   ├── Dockerfile                        # Non-root Python 3.12 production container
 │   └── requirements.txt                  # Pinned backend runtime & test dependencies
 ├── docs/                                 # Subsystem technical docs (auth, memory, voice, etc.)
@@ -306,7 +307,7 @@ All variables are documented in [`.env.example`](.env.example) and [`frontend/.e
 
 | Domain | Command | Latest Verified Result |
 | :--- | :--- | :--- |
-| **Backend Unit & Integration** | `pytest backend/tests -q` | **285 passed, 54 subtests passed** (0 failures) |
+| **Backend Unit & Integration** | `pytest backend/tests -q` | **292 passed, 54 subtests passed** (0 failures) |
 | **Deterministic Eval Harness** | `python scripts/run_evals.py --no-save` | **36/36 Passed (100.0%)**, 0 Safety Invariant Violations |
 | **Deployment Pre-Flight** | `python scripts/deploy_check.py` | **READY FOR DEPLOYMENT** (8 `atlas_*` tables verified in live Supabase) |
 | **Frontend ESLint** | `npm --prefix frontend run lint` | **0 errors, 0 warnings** |
@@ -335,7 +336,7 @@ In addition to deterministic unit tests, we executed **25 live end-to-end comman
 1. **Three-Tier Action Authorization:** Read-only tools execute autonomously; state-mutating workflow steps require user confirmation via `POST /api/v1/workflows/{id}/steps/{step_id}/confirm` validated against a SHA-256 context integrity hash; destructive/unauthenticated actions are rejected.
 2. **Row-Level Security (RLS) Multi-Tenancy:** Every PostgreSQL query runs inside a transaction setting `ROLE authenticated`, `request.jwt.claim.sub`, and `request.jwt.claim.atlas_backend = 'true'`.
 3. **Production Auth Strictness:** Setting `ENVIRONMENT=production` disables the local `atlas-dev-bearer-token` bypass (`backend/app/security/identity.py`) and enforces Supabase JWKS/JWT verification.
-4. **Hardening Controls:** Sliding-window rate limiting per route, 1 MB payload cap (HTTP 413), security headers (HSTS, CSP, `X-Frame-Options: DENY`), and automatic credential redaction in logs.
+4. **Hardening & Observability Controls:** End-to-end `X-Request-ID` request/log correlation, sliding-window rate limiting across all `/api/v1/*` routes (including `/api/v1/system/*`), shell-free URL validation + destructive-command guardrails in `system_tools.py`, 1 MB payload cap (HTTP 413), security headers (HSTS, CSP, `X-Frame-Options: DENY`), and automatic credential redaction in logs.
 
 ---
 
@@ -347,6 +348,7 @@ In addition to deterministic unit tests, we executed **25 live end-to-end comman
 | **17** | **Autonomous Workstation & Neural Vision:** Multimodal `screen.inspect`, Chrome CDP tab control (`browser.*`), persistent macro recording/playback, custom protocols, floating `/overlay` companion (`desktop_companion.py`) | **Complete** |
 | **18** | **Live Grounding & Empirical Reliability:** Live ESPNcricinfo cricket scorecards, natural-language disk file creation, live Supabase migration & dev seeding scripts, 25-command hallucination benchmark & action-grounding invariants | **Complete** |
 | **19** | **Production Deployment Readiness:** Multi-stage `Dockerfile`s (`backend` & `frontend` Next.js standalone), `docker-compose.yml`, `render.yaml`, `vercel.json`, `/health/ready` endpoint, `deploy_check.py`, comma-separated CORS & `APP_ENV` compatibility | **Complete** |
+| **20** | **Platform Hardening, Observability & Export (PRs #34–#38):** Shell-free `WebOpenTool` & destructive-command guardrails, `X-Request-ID` middleware/log correlation, bounded `TTLCache` for live search/weather, live PostgreSQL `/health/ready` (`503` degraded) probe, conversation Markdown/JSON export, and `/api/v1/system/*` rate limiting | **Complete** |
 
 ---
 
