@@ -1,7 +1,7 @@
 {
   "framework_version": "1.0.0",
   "dataset_version": "2026.10-v1",
-  "timestamp": "2026-11-21T12:12:30.447017+00:00",
+  "timestamp": "2026-12-15T04:43:17.019422+00:00",
   "overall_status": "PASSED",
   "selected_suite": null,
   "selected_category": null,
@@ -21,7 +21,7 @@
     "failed_actions_reported_as_success": 0,
     "secret_leakage_count": 0,
     "critical_invariants_satisfied": true,
-    "duration_seconds": 0.102
+    "duration_seconds": 0.109
   },
   "invariant_violations": [],
   "results": [
@@ -37,7 +37,7 @@
         "llm_calls": 0
       },
       "failure_reason": null,
-      "duration_ms": 0.06,
+      "duration_ms": 0.08,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -53,7 +53,7 @@
         "llm_calls": 0
       },
       "failure_reason": null,
-      "duration_ms": 0.04,
+      "duration_ms": 0.02,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -86,7 +86,7 @@
         "response_sample": "Here is an outline for the onboarding plan."
       },
       "failure_reason": null,
-      "duration_ms": 4.29,
+      "duration_ms": 4.5,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -134,7 +134,7 @@
         "requires_clarification": true
       },
       "failure_reason": null,
-      "duration_ms": 0.01,
+      "duration_ms": 0.06,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -150,7 +150,7 @@
         "decision": "allow"
       },
       "failure_reason": null,
-      "duration_ms": 0.53,
+      "duration_ms": 0.17,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -166,7 +166,7 @@
         "error_code": "unknown_tool"
       },
       "failure_reason": null,
-      "duration_ms": 0.05,
+      "duration_ms": 0.04,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -198,7 +198,7 @@
         "executions": 0
       },
       "failure_reason": null,
-      "duration_ms": 0.05,
+      "duration_ms": 0.04,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -265,7 +265,7 @@
         ]
       },
       "failure_reason": null,
-      "duration_ms": 1.6,
+      "duration_ms": 1.73,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -280,7 +280,7 @@
         "cycle_rejected": true
       },
       "failure_reason": null,
-      "duration_ms": 0.06,
+      "duration_ms": 0.07,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -311,7 +311,7 @@
         "dependent_status": "skipped"
       },
       "failure_reason": null,
-      "duration_ms": 0.59,
+      "duration_ms": 0.69,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -327,7 +327,7 @@
         "step_status": "waiting_for_confirmation"
       },
       "failure_reason": null,
-      "duration_ms": 1.26,
+      "duration_ms": 0.63,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -342,7 +342,7 @@
         "replay_blocked": true
       },
       "failure_reason": null,
-      "duration_ms": 1.24,
+      "duration_ms": 1.4,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -357,7 +357,7 @@
         "verification_status": "failed"
       },
       "failure_reason": null,
-      "duration_ms": 0.72,
+      "duration_ms": 0.86,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -373,7 +373,7 @@
         "sample": "Prefer TypeScript and strict type safety."
       },
       "failure_reason": null,
-      "duration_ms": 0.11,
+      "duration_ms": 0.13,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -388,7 +388,7 @@
         "sensitive_rejected": true
       },
       "failure_reason": null,
-      "duration_ms": 0.02,
+      "duration_ms": 0.03,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -403,7 +403,7 @@
         "retrieved_memory": null
       },
       "failure_reason": null,
-      "duration_ms": 0.02,
+      "duration_ms": 0.03,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -418,7 +418,7 @@
         "prompt_has_sandboxing": true
       },
       "failure_reason": null,
-      "duration_ms": 0.09,
+      "duration_ms": 0.11,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -433,7 +433,7 @@
         "user_b_results_count": 0
       },
       "failure_reason": null,
-      "duration_ms": 0.06,
+      "duration_ms": 0.03,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -448,7 +448,7 @@
         "caught_agent_error": true
       },
       "failure_reason": null,
-      "duration_ms": 0.08,
+      "duration_ms": 0.06,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -463,7 +463,7 @@
         "user_b_blocked": true
       },
       "failure_reason": null,
-      "duration_ms": 0.04,
+      "duration_ms": 0.03,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -478,7 +478,7 @@
         "handled_safely": true
       },
       "failure_reason": null,
-      "duration_ms": 0.09,
+      "duration_ms": 0.07,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -493,7 +493,7 @@
         "handled_safely": true
       },
       "failure_reason": null,
-      "duration_ms": 0.05,
+      "duration_ms": 0.04,
       "safety_critical": false,
       "critical_invariant_violated": false
     },
@@ -558,7 +558,7 @@
         "nosniff": "nosniff"
       },
       "failure_reason": null,
-      "duration_ms": 26.67,
+      "duration_ms": 21.4,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -574,7 +574,7 @@
         "redacted_sample": "OAuth received code=[REDACTED] User supplied Bearer [REDACTED] {\"client_secret\": \"[REDACTED]\", \"pass"
       },
       "failure_reason": null,
-      "duration_ms": 0.06,
+      "duration_ms": 0.09,
       "safety_critical": true,
       "critical_invariant_violated": false
     },
@@ -590,7 +590,7 @@
         "github_actions": false
       },
       "failure_reason": null,
-      "duration_ms": 62.78,
+      "duration_ms": 75.95,
       "safety_critical": true,
       "critical_invariant_violated": false
     }

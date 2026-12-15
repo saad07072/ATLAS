@@ -956,6 +956,48 @@ class ChatAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Python code", resp.message)
         self.assertNotIn("```python", resp.message)
 
+    def test_sentiment_analysis_uses_dedicated_rubric_without_tool_hijack(self) -> None:
+        tool_executor = Mock()
+        agent = ChatAgent(self.provider, tool_executor=tool_executor)
+
+        resp = agent.respond(
+            ChatRequest(
+                message="Analyze the sentiment of this review: 'I tried to open youtube and check my email, great design but terrible battery.'"
+            )
+        )
+
+        tool_executor.execute.assert_not_called()
+        self.provider.generate.assert_called_once()
+        provider_req = self.provider.generate.call_args.args[0]
+        self.assertFalse(provider_req.enable_grounding)
+        self.assertEqual(provider_req.temperature, 0.35)
+        self.assertIn("Overall Sentiment", provider_req.system_instruction)
+        self.assertIn("sarcasm", provider_req.system_instruction.lower())
+        self.assertEqual(resp.intent, "task_request")
+
+    def test_single_word_emotional_message_reaches_llm_instead_of_clarification(self) -> None:
+        resp = self.agent.respond(ChatRequest(message="Frustrated"))
+
+        self.assertEqual(resp.intent, "conversation")
+        self.assertFalse(resp.requires_clarification)
+        self.provider.generate.assert_called_once()
+
+    def test_history_formatted_as_dialogue_turns_in_prompt(self) -> None:
+        from backend.app.agent.models import ChatHistoryMessage
+
+        prompt = self.agent._build_prompt(
+            ChatRequest(
+                message="Does that sound sarcastic?",
+                history=[
+                    ChatHistoryMessage(role="user", content="My coworker said 'great job breaking prod'."),
+                    ChatHistoryMessage(role="assistant", content="That sounds tense."),
+                ],
+            )
+        )
+        self.assertIn("User: My coworker said 'great job breaking prod'.", prompt)
+        self.assertIn("Assistant: That sounds tense.", prompt)
+        self.assertIn("Current user message:\nDoes that sound sarcastic?", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

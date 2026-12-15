@@ -394,6 +394,11 @@ img {
   line-height: 1.6;
 }
 
+.chat-bubble p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
 .chat-message.user .chat-bubble {
   background: var(--primary-soft);
   border-color: rgba(31, 111, 235, 0.2);

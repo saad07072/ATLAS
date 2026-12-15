@@ -60,7 +60,7 @@ class GeminiProvider(LLMProvider):
 
     def generate(self, request: LLMRequest) -> LLMResponse:
         models_to_try = [request.model or self.model_name]
-        for fallback in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"):
+        for fallback in ("gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite"):
             if fallback not in models_to_try:
                 models_to_try.append(fallback)
 
@@ -103,7 +103,7 @@ class GeminiProvider(LLMProvider):
     ) -> LLMStructuredResponse:
         schema = self._normalize_schema(request.response_schema)
         models_to_try = [request.model or self.model_name]
-        for fallback in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"):
+        for fallback in ("gemini-3.5-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite"):
             if fallback not in models_to_try:
                 models_to_try.append(fallback)
 
@@ -197,21 +197,39 @@ class GeminiProvider(LLMProvider):
         return types.GenerateContentConfig(**config_kwargs)
 
     def _to_contents(self, messages: list[LLMMessage]) -> list[Any]:
-        contents: list[Any] = []
+        # Preserve single-turn flat parts for existing callers/tests; map roles cleanly for multi-turn inputs.
+        if len(messages) == 1:
+            contents: list[Any] = []
+            img = getattr(messages[0], "image_data", None)
+            if img:
+                contents.append(self._image_part(img))
+            contents.append(messages[0].content)
+            return [c for c in contents if c is not None]
+
+        contents = []
         for message in messages:
+            parts: list[Any] = []
             img = getattr(message, "image_data", None)
             if img:
-                try:
-                    import base64
-                    raw_b64 = img
-                    if "," in raw_b64:
-                        raw_b64 = raw_b64.split(",", 1)[1]
-                    raw_bytes = base64.b64decode(raw_b64)
-                    contents.append(types.Part.from_bytes(data=raw_bytes, mime_type="image/jpeg"))
-                except Exception as exc:
-                    pass
-            contents.append(message.content)
+                part = self._image_part(img)
+                if part is not None:
+                    parts.append(part)
+            parts.append(types.Part.from_text(text=message.content))
+            role = "model" if message.role == "assistant" else "user"
+            contents.append(types.Content(role=role, parts=parts))
         return contents
+
+    @staticmethod
+    def _image_part(img: str) -> Any:
+        try:
+            import base64
+
+            raw_b64 = img.split(",", 1)[1] if "," in img else img
+            return types.Part.from_bytes(
+                data=base64.b64decode(raw_b64), mime_type="image/jpeg"
+            )
+        except Exception:
+            return None
 
     def _map_response(
         self,

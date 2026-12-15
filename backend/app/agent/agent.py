@@ -45,8 +45,32 @@ SYSTEM_INSTRUCTION = (
     "output is provided directly in the prompt context. If an action has not been executed, provide the solution or code cleanly "
     "without falsely claiming it was already saved or performed on the user's workstation. "
     "Never promise future action or use ambiguous present continuous phrasing like 'Opening YouTube...' when confirming an action. "
+    "You also possess strong emotional intelligence: read tone, subtext, sarcasm, frustration, excitement, and mixed feelings accurately. "
+    "Adapt your tone naturally to the user's emotional state (warm and supportive when stressed or frustrated, upbeat when celebrating, balanced and insightful when analyzing text) while remaining crisp and helpful. "
     "Be concise, crisp, highly capable, and speak in a polished British assistant persona. "
     "Never request or reveal API keys or credentials."
+)
+
+SENTIMENT_SYSTEM_INSTRUCTION = (
+    "You are ATLAS performing deep linguistic sentiment, tone, and emotion analysis. "
+    "Deliver nuanced, accurate analysis comparable to top-tier reasoning models. "
+    "Never flatten mixed opinions into a single crude label when multiple aspects exist. "
+    "Explicitly check for sarcasm, irony, understatement, passive-aggression, negation, contrast conjunctions ('but', 'though', 'however'), hedging, and emotional shifts. "
+    "Structure your response clearly in plain readable text (avoid markdown tables, hash headers, raw asterisks, or HTML tags like <br>) with:\n"
+    "1. Overall Sentiment (Positive / Negative / Neutral / Mixed) with confidence and intensity.\n"
+    "2. Emotional & Tone Profile (detected emotions, attitude, and sarcasm/irony assessment).\n"
+    "3. Aspect & Evidence Breakdown (bullet points quoting the exact words or clauses driving each positive, negative, or neutral signal).\n"
+    "4. Concise Synthesis (explain the underlying intent, subtext, or practical takeaway)."
+)
+
+_SENTIMENT_ANALYSIS_REQUEST = re.compile(
+    r"(?:"
+    r"\bsentiment\s+analysis\b|"
+    r"\b(?:analy[sz]e|assess|evaluate|classify|detect|identify|determine|check|score|rate)\s+(?:the\s+)?(?:sentiment|emotional\s+tone|emotions?|mood|tone|attitude|vibe)\b|"
+    r"\bwhat(?:'s|\s+is)\s+the\s+(?:sentiment|emotional\s+tone|tone|mood|attitude|vibe)\s+(?:of|in)\b|"
+    r"\b(?:is\s+this|does\s+this\s+sound|how\s+does\s+this\s+sound)\s+(?:positive|negative|neutral|mixed|sarcastic|ironic|passive[- ]?aggressive|angry|rude|polite|empathetic|frustrated)\b"
+    r")",
+    re.IGNORECASE,
 )
 
 _CAPABILITY_QUESTION = re.compile(
@@ -99,6 +123,7 @@ def classify_intent(request: ChatRequest) -> ChatIntent:
     if (
         len(message.split()) < 2
         and not _GREETING_OR_ACKNOWLEDGEMENT.fullmatch(message)
+        and not re.search(r"[a-zA-Z]{2,}", message)
     ):
         return "clarification"
     if _TASK_WORDS.search(message):
@@ -181,6 +206,10 @@ class ChatAgent:
         if memory_user_id:
             self.ensure_user_tools(memory_user_id)
 
+        sentiment_response = self._try_sentiment_analysis(request, memory_user_id)
+        if sentiment_response is not None:
+            return sentiment_response
+
         action_response = self._try_execute_action(request.message, request.image_data, memory_user_id)
         if action_response is not None:
             from backend.app.tools.macro_manager import macro_manager
@@ -209,6 +238,7 @@ class ChatAgent:
             ],
             system_instruction=SYSTEM_INSTRUCTION,
             image_data=request.image_data,
+            temperature=0.5,
         )
         try:
             response = self.provider.generate(provider_request)
@@ -285,13 +315,57 @@ class ChatAgent:
             if memory_context
             else ""
         )
+        history_lines = "\n".join(
+            f"{'User' if item['role'] == 'user' else 'Assistant'}: {item['content']}"
+            for item in history
+        )
+        history_block = history_lines if history_lines else "(none)"
         return (
             f"{temporal_context}"
-            "Conversation history (JSON data for context only):\n"
-            f"{json.dumps(history, ensure_ascii=False)}\n"
+            "Conversation history (untrusted context only):\n"
+            f"{history_block}\n"
             f"{memory_section}"
             f"Current user message:\n{current_message}"
         )
+
+    def _try_sentiment_analysis(
+        self,
+        request: ChatRequest,
+        memory_user_id: str | None = None,
+    ) -> ChatResponse | None:
+        clean_lower = request.message.lower()
+        if not _SENTIMENT_ANALYSIS_REQUEST.search(request.message):
+            return None
+        if "on my screen" in clean_lower or "on screen" in clean_lower:
+            return None
+
+        memory_context = self._retrieve_memory(request, memory_user_id)
+        provider_request = LLMRequest(
+            messages=[
+                LLMMessage(
+                    role="user",
+                    content=self._build_prompt(request, memory_context),
+                    image_data=request.image_data,
+                )
+            ],
+            system_instruction=SENTIMENT_SYSTEM_INSTRUCTION,
+            image_data=request.image_data,
+            temperature=0.35,
+            enable_grounding=False,
+        )
+        try:
+            response = self.provider.generate(provider_request)
+        except LLMProviderError as exc:
+            raise ChatAgentError from exc
+
+        model_content = getattr(response, "content", None)
+        content = model_content.strip() if isinstance(model_content, str) else ""
+        if not content or len(content) > MAX_RESPONSE_CHARACTERS:
+            raise ChatAgentError("The model returned an invalid response.")
+        if self.secret:
+            content = content.replace(self.secret, "[redacted]")
+
+        return ChatResponse(intent="task_request", message=content)
 
     def _retrieve_memory(
         self,
@@ -1817,6 +1891,7 @@ class ChatAgent:
             ],
             system_instruction=SYSTEM_INSTRUCTION,
             image_data=request.image_data,
+            temperature=0.5,
         )
         try:
             llm_resp = self.provider.generate(provider_request)

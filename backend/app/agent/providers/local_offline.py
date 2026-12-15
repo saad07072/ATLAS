@@ -65,9 +65,61 @@ class LocalOfflineProvider(LLMProvider):
             logger.debug("Ollama local query not available: %s", exc)
         return None
 
+    def _extract_target_for_sentiment(self, user_prompt: str) -> str:
+        marker = "Current user message:\n"
+        if marker in user_prompt:
+            return user_prompt.split(marker, 1)[1].strip()
+        return user_prompt.strip()
+
+    def _analyze_sentiment_local(self, text: str) -> str:
+        import re
+
+        pos_words = {
+            "love", "loved", "great", "amazing", "awesome", "excellent", "good", "happy",
+            "fantastic", "wonderful", "helpful", "fast", "clean", "impressed", "best", "enjoy",
+            "smooth", "reliable", "thank", "thanks", "brilliant", "solid",
+        }
+        neg_words = {
+            "hate", "hated", "terrible", "awful", "bad", "worst", "slow", "broken", "crash",
+            "crashed", "frustrated", "frustrating", "angry", "annoyed", "useless", "poor",
+            "disappointed", "disappointing", "overheats", "ignored", "fail", "failed", "buggy",
+            "rude", "horrible", "painful", "confusing",
+        }
+        negations = {"not", "no", "never", "neither", "barely", "hardly", "dont", "don't", "isnt", "isn't", "wasnt", "wasn't"}
+
+        tokens = re.findall(r"[a-zA-Z']+", text.lower())
+        pos_hits: list[str] = []
+        neg_hits: list[str] = []
+        for idx, tok in enumerate(tokens):
+            negated = any(t in negations for t in tokens[max(0, idx - 2) : idx])
+            if tok in pos_words:
+                (neg_hits if negated else pos_hits).append(f"not {tok}" if negated else tok)
+            elif tok in neg_words:
+                (pos_hits if negated else neg_hits).append(f"not {tok}" if negated else tok)
+
+        pos_n, neg_n = len(pos_hits), len(neg_hits)
+        if pos_n > 0 and neg_n > 0:
+            label = "Mixed"
+        elif pos_n > neg_n:
+            label = "Positive"
+        elif neg_n > pos_n:
+            label = "Negative"
+        else:
+            label = "Neutral"
+
+        return (
+            f"Overall Sentiment: {label} (Local Offline Heuristic)\n"
+            f"Positive signals ({pos_n}): {', '.join(pos_hits) if pos_hits else 'none detected'}\n"
+            f"Negative signals ({neg_n}): {', '.join(neg_hits) if neg_hits else 'none detected'}\n"
+            "Note: Running in Local Offline Heuristic mode; connect Gemini or Ollama for full sarcasm and nuanced subtext analysis."
+        )
+
     def _synthesize_local_response(self, user_prompt: str) -> str:
         """Local heuristic synthesis when offline and without Ollama daemon."""
-        lower = user_prompt.lower()
+        target = self._extract_target_for_sentiment(user_prompt)
+        lower = target.lower()
+        if any(k in lower for k in ["sentiment", "tone of", "emotion", "emotions"]):
+            return self._analyze_sentiment_local(target)
         if any(g in lower for g in ["hello", "hi", "hey", "good morning", "good evening", "greetings"]):
             return (
                 "Good day, sir. ATLAS Local Offline Core is operational. "

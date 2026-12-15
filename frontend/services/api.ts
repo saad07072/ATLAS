@@ -527,8 +527,9 @@ export async function launchDebugBrowser(
 }
 
 export interface TTSStatusResponse {
-  engine: "elevenlabs" | "browser";
+  engine: "elevenlabs" | "edge_tts" | "browser";
   has_elevenlabs: boolean;
+  has_edge_tts?: boolean;
   default_voice_id: string;
   available_presets: Array<{ id: string; name: string; desc: string }>;
 }
