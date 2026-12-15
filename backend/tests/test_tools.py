@@ -636,6 +636,26 @@ class ToolFrameworkTests(unittest.TestCase):
             self.assertNotIn("**", fallback["clean_text"])
             self.assertNotIn("`", fallback["clean_text"])
             self.assertIn("All systems nominal", fallback["clean_text"])
+
+            # 3. Free Edge Neural TTS path + graceful offline fallback
+            from unittest.mock import AsyncMock, patch
+            with patch("backend.app.api.v1.system._synthesize_edge_tts", new=AsyncMock(return_value=b"ID3fake-mp3")):
+                edge_resp = client.post(
+                    "/api/v1/system/tts",
+                    json={"text": "Systems online, sir.", "voice_preset": "cinematic_british"},
+                )
+            self.assertEqual(edge_resp.status_code, 200)
+            self.assertEqual(edge_resp.headers.get("content-type"), "audio/mpeg")
+            self.assertEqual(edge_resp.headers.get("x-tts-engine"), "edge-tts")
+            self.assertEqual(edge_resp.content, b"ID3fake-mp3")
+
+            with patch("backend.app.api.v1.system._synthesize_edge_tts", new=AsyncMock(side_effect=RuntimeError("offline"))):
+                offline_resp = client.post(
+                    "/api/v1/system/tts",
+                    json={"text": "Systems online, sir.", "voice_preset": "cinematic_british"},
+                )
+            self.assertEqual(offline_resp.status_code, 200)
+            self.assertEqual(offline_resp.json()["engine"], "browser")
         finally:
             app.dependency_overrides.pop(require_authenticated_user_id, None)
 

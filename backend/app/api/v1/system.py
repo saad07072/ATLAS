@@ -282,47 +282,86 @@ class TTSRequest(BaseModel):
 
 @router.get("/tts/status")
 def get_tts_status() -> dict[str, Any]:
+    import importlib.util
     import os
     from backend.app.config.settings import settings
+
     has_key = bool(settings.elevenlabs_api_key or os.environ.get("ELEVENLABS_API_KEY"))
+    has_edge_tts = importlib.util.find_spec("edge_tts") is not None
+    if settings.tts_engine == "browser":
+        engine = "browser"
+    elif has_key:
+        engine = "elevenlabs"
+    elif has_edge_tts:
+        engine = "edge_tts"
+    else:
+        engine = "browser"
+
     return {
-        "engine": "elevenlabs" if has_key else "browser",
+        "engine": engine,
         "has_elevenlabs": has_key,
+        "has_edge_tts": has_edge_tts,
         "default_voice_id": settings.elevenlabs_voice_id,
         "available_presets": [
-            {"id": "cinematic_british", "name": "Cinematic British (JARVIS)", "desc": "Deep, polished British gentleman neural voice"},
+            {"id": "cinematic_british", "name": "Cinematic British (Neural)", "desc": "Deep, polished British gentleman neural voice"},
             {"id": "tactical_crisp", "name": "Tactical Crisp (Neural)", "desc": "Fast, authoritative operations neural voice"},
             {"id": "browser", "name": "Web Audio / Browser Synthesis", "desc": "Zero-latency native system synthesizer"},
         ],
     }
 
 
+def _clean_tts_text(raw_text: str) -> str:
+    import re
+
+    clean = re.sub(r"```[\s\S]*?```", "Code omitted.", raw_text)
+    clean = re.sub(r"`([^`]+)`", r"\1", clean)
+    clean = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", clean)
+    clean = re.sub(r"[#*_~>|]+", " ", clean)
+    return re.sub(r"\s+", " ", clean).strip()
+
+
+async def _synthesize_edge_tts(text: str, voice_preset: str, voice_id: str | None) -> bytes | None:
+    import asyncio
+    import edge_tts
+
+    if voice_id and "Neural" in voice_id:
+        edge_voice = voice_id
+    elif voice_preset == "tactical_crisp":
+        edge_voice = "en-GB-ThomasNeural"
+    else:
+        edge_voice = "en-GB-RyanNeural"
+
+    rate = "+8%" if voice_preset == "tactical_crisp" else "+3%"
+    communicate = edge_tts.Communicate(text[:2000], edge_voice, rate=rate)
+
+    async def _collect() -> bytes:
+        audio = bytearray()
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                audio.extend(chunk["data"])
+        return bytes(audio)
+
+    audio_bytes = await asyncio.wait_for(_collect(), timeout=10.0)
+    return audio_bytes or None
+
+
 @router.post("/tts")
-def synthesize_speech(payload: TTSRequest):
+async def synthesize_speech(payload: TTSRequest):
     """
-    Synthesizes speech using ElevenLabs Neural TTS if configured,
-    or returns browser synthesis fallback instructions.
+    Synthesizes speech using ElevenLabs (if configured) or free Edge Neural TTS,
+    falling back gracefully to browser synthesis instructions when offline/requested.
     """
-    import io
+    import asyncio
     import json
     import os
-    import re
-    import urllib.error
     import urllib.request
     from fastapi.responses import JSONResponse, Response
     from backend.app.config.settings import settings
 
     api_key = settings.elevenlabs_api_key or os.environ.get("ELEVENLABS_API_KEY")
+    clean_text = _clean_tts_text(payload.text)
 
-    # Clean text of markdown and code formatting
-    clean_text = re.sub(r"```[\s\S]*?```", "Code omitted.", payload.text)
-    clean_text = re.sub(r"`([^`]+)`", r"\1", clean_text)
-    clean_text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", clean_text)
-    clean_text = re.sub(r"[#*_~>]+", " ", clean_text)
-    clean_text = re.sub(r"\s+", " ", clean_text).strip()
-
-    if api_key and payload.voice_preset != "browser":
-        # Resolve voice id: default George (British Gentleman)
+    if api_key and payload.voice_preset != "browser" and clean_text:
         voice_id = payload.voice_id or settings.elevenlabs_voice_id or "JBFqnCBsd6RMkjVDRZzb"
         if payload.voice_preset == "tactical_crisp":
             voice_id = "onwK4e9ZLuTAKqWW03F9"
@@ -349,8 +388,11 @@ def synthesize_speech(payload: TTSRequest):
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=10.0) as resp:
-                audio_bytes = resp.read()
+            def _fetch_elevenlabs() -> bytes:
+                with urllib.request.urlopen(req, timeout=10.0) as resp:
+                    return resp.read()
+
+            audio_bytes = await asyncio.to_thread(_fetch_elevenlabs)
             return Response(
                 content=audio_bytes,
                 media_type="audio/mpeg",
@@ -360,6 +402,22 @@ def synthesize_speech(payload: TTSRequest):
                     "Cache-Control": "public, max-age=3600",
                 },
             )
+        except Exception:
+            pass
+
+    if payload.voice_preset != "browser" and settings.tts_engine != "browser" and clean_text:
+        try:
+            audio_bytes = await _synthesize_edge_tts(clean_text, payload.voice_preset, payload.voice_id)
+            if audio_bytes:
+                return Response(
+                    content=audio_bytes,
+                    media_type="audio/mpeg",
+                    headers={
+                        "X-TTS-Engine": "edge-tts",
+                        "X-Voice-Preset": payload.voice_preset,
+                        "Cache-Control": "public, max-age=3600",
+                    },
+                )
         except Exception:
             pass
 

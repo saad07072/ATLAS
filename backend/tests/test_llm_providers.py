@@ -225,6 +225,33 @@ class LLMProviderTests(unittest.TestCase):
         self.assertEqual(len(response.grounding_metadata["sources"]), 1)
         self.assertEqual(response.grounding_metadata["sources"][0]["url"], "https://sports.example.com/mancity")
 
+    def test_local_offline_provider_sentiment_heuristic_handles_negation_and_mixed(self) -> None:
+        provider = LocalOfflineProvider()
+        response = provider.generate(
+            LLMRequest(
+                messages=[
+                    LLMMessage(
+                        role="user",
+                        content="Current user message:\nAnalyze sentiment: I love the speed, not good battery",
+                    )
+                ]
+            )
+        )
+        self.assertIn("Overall Sentiment: Mixed", response.content)
+        self.assertIn("not good", response.content)
+
+    def test_gemini_to_contents_preserves_multi_turn_roles(self) -> None:
+        fake_settings = Settings(_env_file=None, gemini_api_key="test-key")
+        provider = GeminiProvider(settings=fake_settings)
+        contents = provider._to_contents(
+            [
+                LLMMessage(role="user", content="Hi"),
+                LLMMessage(role="assistant", content="Hello"),
+                LLMMessage(role="user", content="How are you?"),
+            ]
+        )
+        self.assertEqual([c.role for c in contents], ["user", "model", "user"])
+
 
 if __name__ == "__main__":
     unittest.main()

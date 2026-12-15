@@ -4,7 +4,9 @@ import test from "node:test";
 import {
   DEFAULT_VOICE_SETTINGS,
   cleanTextForSpeech,
+  computeTurnCommitDelay,
   getVoiceCapabilities,
+  splitTextIntoSpeechChunks,
 } from "../services/voice.ts";
 
 test("cleanTextForSpeech strips markdown formatting for natural voice playback", () => {
@@ -100,5 +102,27 @@ test("voice state transitions handle permission denial and interruption", () => 
   onStart();
   onError("not-allowed");
   assert.equal(state, "permission_denied");
+});
+
+test("splitTextIntoSpeechChunks splits long responses along sentence boundaries", () => {
+  assert.deepEqual(splitTextIntoSpeechChunks(""), []);
+  assert.deepEqual(splitTextIntoSpeechChunks("Hello sir."), ["Hello sir."]);
+
+  const multi =
+    "First sentence is concise. Second sentence adds context about the calendar! Third sentence provides the final recommendation?";
+  const chunks = splitTextIntoSpeechChunks(multi, 70);
+  assert.ok(chunks.length >= 2);
+  assert.ok(chunks.every((chunk) => chunk.length <= 70));
+  assert.equal(chunks.join(" "), multi);
+});
+
+test("computeTurnCommitDelay extends pause window when trailing mid-clause", () => {
+  const completeDelay = computeTurnCommitDelay("Open YouTube.", true);
+  const trailingConjunctionDelay = computeTurnCommitDelay("Open YouTube and", true);
+  const trailingCommaDelay = computeTurnCommitDelay("Check my calendar,", false);
+
+  assert.ok(completeDelay < 500);
+  assert.ok(trailingConjunctionDelay >= 1500);
+  assert.ok(trailingCommaDelay >= 1500);
 });
 

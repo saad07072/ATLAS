@@ -3,7 +3,10 @@
 import type { JSX } from "react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { cleanTextForSpeech } from "@/services/voice";
+import {
+  computeTurnCommitDelay,
+  splitTextIntoSpeechChunks,
+} from "@/services/voice";
 import {
   sendChatMessage,
   getSystemVitals,
@@ -313,6 +316,11 @@ export function AtlasCore({
   const accumulatedTextRef = useRef<string>("");
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const speechPlaybackSeqRef = useRef(0);
+  const activeAudioUrlRef = useRef<string | null>(null);
+  const speakingStartedAtRef = useRef(0);
+  const bargeInFramesRef = useRef(0);
+  const interruptSpeakingRef = useRef<(() => void) | null>(null);
   const conversationIdRef = useRef<string | undefined>(undefined);
   const isActiveRef = useRef(false);
 
@@ -477,19 +485,45 @@ export function AtlasCore({
     window.speechSynthesis.speak(utterance);
   }, []);
 
+  const stopActiveAudio = useCallback(() => {
+    if (activeAudioElemRef.current) {
+      try {
+        activeAudioElemRef.current.pause();
+      } catch {
+        // Ignore
+      }
+      activeAudioElemRef.current = null;
+    }
+    if (activeAudioUrlRef.current) {
+      URL.revokeObjectURL(activeAudioUrlRef.current);
+      activeAudioUrlRef.current = null;
+    }
+    if (typeof window !== "undefined" && window.speechSynthesis) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  const interruptSpeaking = useCallback(() => {
+    speechPlaybackSeqRef.current += 1;
+    bargeInFramesRef.current = 0;
+    stopActiveAudio();
+    isBusyRef.current = false;
+    setAtlasState("listening");
+    startRecognitionSafe();
+  }, [startRecognitionSafe, stopActiveAudio]);
+
+  useEffect(() => {
+    interruptSpeakingRef.current = interruptSpeaking;
+  }, [interruptSpeaking]);
+
   const speakAtlas = useCallback((text: string) => {
     if (typeof window === "undefined") return;
 
-    if (activeAudioElemRef.current) {
-      activeAudioElemRef.current.pause();
-      activeAudioElemRef.current = null;
-    }
-    if (window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
+    const seq = ++speechPlaybackSeqRef.current;
+    stopActiveAudio();
 
-    const cleanText = cleanTextForSpeech(text);
-    if (!cleanText) {
+    const chunks = splitTextIntoSpeechChunks(text);
+    if (chunks.length === 0) {
       isBusyRef.current = false;
       setAtlasState("listening");
       startRecognitionSafe();
@@ -497,9 +531,11 @@ export function AtlasCore({
     }
 
     const handleSpeechComplete = () => {
+      if (speechPlaybackSeqRef.current !== seq) return;
       setAtlasState("standby");
       void audioFx.playStandby();
       setTimeout(() => {
+        if (speechPlaybackSeqRef.current !== seq) return;
         isBusyRef.current = false;
         accumulatedTextRef.current = "";
         setTranscript("");
@@ -519,52 +555,96 @@ export function AtlasCore({
       }, 450);
     };
 
-    // If Neural TTS is enabled, attempt backend stream
+    // Sentence-chunked neural TTS with pre-fetch and seamless browser fallback
     if (voicePreset !== "browser") {
-      void (async () => {
+      const fetchAudio = async (chunk: string): Promise<{ blob: Blob; engine: string } | null> => {
         try {
-          const resp = await synthesizeSpeechAudio(cleanText, voicePreset);
+          const resp = await synthesizeSpeechAudio(chunk, voicePreset);
           const cType = resp.headers.get("content-type") || "";
           if (resp.ok && (cType.includes("audio/mpeg") || cType.includes("audio/wav"))) {
-            const blob = await resp.blob();
-            const audioUrl = URL.createObjectURL(blob);
-            const audio = new Audio(audioUrl);
-            activeAudioElemRef.current = audio;
-
-            isBusyRef.current = true;
-            setAtlasState("speaking");
-            setTelemetry((prev) => ({
-              ...prev,
-              activeVoice: voicePreset === "cinematic_british" ? "Cinematic British (Neural)" : "Tactical Crisp (Neural)",
-            }));
-            try {
-              recognitionRef.current?.abort();
-            } catch {}
-
-            audio.onended = () => {
-              URL.revokeObjectURL(audioUrl);
-              activeAudioElemRef.current = null;
-              handleSpeechComplete();
-            };
-            audio.onerror = () => {
-              URL.revokeObjectURL(audioUrl);
-              activeAudioElemRef.current = null;
-              speakWithBrowserSynthesis(cleanText, handleSpeechComplete);
-            };
-
-            await audio.play();
-            return;
+            const engine = resp.headers.get("X-TTS-Engine") || "neural";
+            return { blob: await resp.blob(), engine };
           }
         } catch {
-          // Fall back gracefully
+          // Fall back gracefully to browser synthesis
         }
-        speakWithBrowserSynthesis(cleanText, handleSpeechComplete);
+        return null;
+      };
+
+      void (async () => {
+        let nextPromise: Promise<{ blob: Blob; engine: string } | null> = fetchAudio(chunks[0]);
+
+        for (let i = 0; i < chunks.length; i += 1) {
+          if (speechPlaybackSeqRef.current !== seq) return;
+          const result = await nextPromise;
+          if (speechPlaybackSeqRef.current !== seq) return;
+
+          if (!result) {
+            speakingStartedAtRef.current = performance.now();
+            speakWithBrowserSynthesis(chunks.slice(i).join(" "), handleSpeechComplete);
+            return;
+          }
+
+          if (i + 1 < chunks.length) {
+            nextPromise = fetchAudio(chunks[i + 1]);
+          }
+
+          const presetLabel = voicePreset === "cinematic_british" ? "Cinematic British" : "Tactical Crisp";
+          const engineLabel = result.engine === "edge-tts" ? "Edge Neural" : "Neural";
+          isBusyRef.current = true;
+          speakingStartedAtRef.current = performance.now();
+          bargeInFramesRef.current = 0;
+          setAtlasState("speaking");
+          setTelemetry((prev) => ({
+            ...prev,
+            activeVoice: `${presetLabel} (${engineLabel})`,
+          }));
+          try {
+            recognitionRef.current?.abort();
+          } catch {}
+
+          const played = await new Promise<boolean>((resolve) => {
+            const audioUrl = URL.createObjectURL(result.blob);
+            const audio = new Audio(audioUrl);
+            activeAudioElemRef.current = audio;
+            activeAudioUrlRef.current = audioUrl;
+
+            const cleanup = (ok: boolean) => {
+              if (activeAudioElemRef.current === audio) {
+                activeAudioElemRef.current = null;
+              }
+              if (activeAudioUrlRef.current === audioUrl) {
+                URL.revokeObjectURL(audioUrl);
+                activeAudioUrlRef.current = null;
+              } else {
+                URL.revokeObjectURL(audioUrl);
+              }
+              resolve(ok);
+            };
+
+            audio.onended = () => cleanup(true);
+            audio.onerror = () => cleanup(false);
+            audio.play().catch(() => cleanup(false));
+          });
+
+          if (!played) {
+            if (speechPlaybackSeqRef.current === seq) {
+              speakingStartedAtRef.current = performance.now();
+              speakWithBrowserSynthesis(chunks.slice(i).join(" "), handleSpeechComplete);
+            }
+            return;
+          }
+        }
+
+        handleSpeechComplete();
       })();
       return;
     }
 
-    speakWithBrowserSynthesis(cleanText, handleSpeechComplete);
-  }, [voicePreset, speakWithBrowserSynthesis, startRecognitionSafe]);
+    speakingStartedAtRef.current = performance.now();
+    bargeInFramesRef.current = 0;
+    speakWithBrowserSynthesis(chunks.join(" "), handleSpeechComplete);
+  }, [voicePreset, speakWithBrowserSynthesis, startRecognitionSafe, stopActiveAudio]);
 
   // Screen Streaming & Multimodal Vision Helpers
   const stopScreenShare = useCallback(() => {
@@ -828,7 +908,10 @@ export function AtlasCore({
     const recognition = new SpeechRecognitionConstructor();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = "en-US";
+    recognition.lang =
+      typeof navigator !== "undefined" && navigator.language
+        ? navigator.language
+        : "en-US";
 
     recognition.onresult = (event: SpeechRecognitionEventLike) => {
       if (isBusyRef.current) return;
@@ -909,8 +992,8 @@ export function AtlasCore({
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
 
-      // Fast-commit on final (380ms) or natural pause in speech (1000ms)
-      const delay = final ? 380 : 1000;
+      // Clause-aware silence turn detection (avoids cutting off pauses mid-sentence)
+      const delay = computeTurnCommitDelay(cleanActive, Boolean(final));
       debounceTimerRef.current = setTimeout(() => {
         if (!isBusyRef.current && accumulatedTextRef.current.trim()) {
           const textToDispatch = accumulatedTextRef.current.trim();
@@ -978,10 +1061,7 @@ export function AtlasCore({
         if (!isActive) {
           void activateAtlas();
         } else if (atlasStateRef.current === "speaking") {
-          window.speechSynthesis?.cancel();
-          isBusyRef.current = false;
-          setAtlasState("listening");
-          startRecognitionSafe();
+          interruptSpeaking();
         } else if (atlasStateRef.current === "listening" && accumulatedTextRef.current.trim()) {
           // Immediately commit speech on spacebar
           const query = accumulatedTextRef.current.trim();
@@ -999,16 +1079,13 @@ export function AtlasCore({
         if (atlasStateRef.current === "processing") {
           abortCurrentTask();
         } else if (atlasStateRef.current === "speaking") {
-          window.speechSynthesis?.cancel();
-          isBusyRef.current = false;
-          setAtlasState("listening");
-          startRecognitionSafe();
+          interruptSpeaking();
         }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activateAtlas, abortCurrentTask, isActive, sendToAtlas, startRecognitionSafe, toggleScreenShare]);
+  }, [activateAtlas, abortCurrentTask, interruptSpeaking, isActive, sendToAtlas, toggleScreenShare]);
 
   // -------------------------------------------------------------
   // 6. Holographic Arc Reactor & Gyroscope Core Animation (60fps)
@@ -1084,6 +1161,22 @@ export function AtlasCore({
       const isSpeakingState = currentState === "speaking";
       const isListeningState = currentState === "listening";
       const isProcessingState = currentState === "processing";
+
+      // Voice Barge-In: interrupt TTS playback when sustained user speech is detected
+      if (isSpeakingState && isActiveRef.current) {
+        const sinceSpeakingMs = performance.now() - speakingStartedAtRef.current;
+        if (sinceSpeakingMs > 550 && audioLevel > 0.16) {
+          bargeInFramesRef.current += 1;
+          if (bargeInFramesRef.current >= 6) {
+            bargeInFramesRef.current = 0;
+            interruptSpeakingRef.current?.();
+          }
+        } else {
+          bargeInFramesRef.current = 0;
+        }
+      } else {
+        bargeInFramesRef.current = 0;
+      }
 
       // Modulated rotation speed for holographic gyroscopes
       const rotSpeed = isProcessingState
@@ -1304,10 +1397,7 @@ export function AtlasCore({
         if (!isActive) {
           void activateAtlas();
         } else if (atlasStateRef.current === "speaking") {
-          window.speechSynthesis?.cancel();
-          isBusyRef.current = false;
-          setAtlasState("listening");
-          startRecognitionSafe();
+          interruptSpeaking();
         } else if (atlasStateRef.current === "listening" && accumulatedTextRef.current.trim()) {
           const textToDispatch = accumulatedTextRef.current.trim();
           accumulatedTextRef.current = "";

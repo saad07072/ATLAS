@@ -7,3 +7,4 @@ httpx==0.28.1
 pytest==9.1.1
 psycopg[binary]==3.2.10
 PyJWT[crypto]==2.10.1
+edge-tts==7.4.2

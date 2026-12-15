@@ -95,9 +95,96 @@ export function cleanTextForSpeech(text: string): string {
       // Remove list markers (- item -> item)
       .replace(/^\s*[-*+]\s+/gm, "")
       .replace(/^\s*\d+\.\s+/gm, "")
+      // Strip markdown table borders/pipes
+      .replace(/\|+/g, " ")
       // Remove multiple whitespace/newlines
       .replace(/\s+/g, " ")
       .trim()
   );
+}
+
+/**
+ * Splits normalized speech text into sentence-aligned chunks so TTS starts
+ * playing on the first sentence without waiting for the entire reply.
+ */
+export function splitTextIntoSpeechChunks(
+  text: string,
+  maxChunkLength = 240,
+): string[] {
+  const cleaned = cleanTextForSpeech(text);
+  if (!cleaned) {
+    return [];
+  }
+  if (cleaned.length <= maxChunkLength) {
+    return [cleaned];
+  }
+
+  const sentences = cleaned.split(/(?<=[.!?])\s+/);
+  const chunks: string[] = [];
+  let buffer = "";
+
+  for (const sentence of sentences) {
+    if (!sentence) continue;
+    if (sentence.length > maxChunkLength) {
+      if (buffer) {
+        chunks.push(buffer);
+        buffer = "";
+      }
+      const clauses = sentence.split(/(?<=[,;:])\s+/);
+      let clauseBuf = "";
+      for (const clause of clauses) {
+        if ((clauseBuf + " " + clause).trim().length <= maxChunkLength) {
+          clauseBuf = (clauseBuf + " " + clause).trim();
+        } else {
+          if (clauseBuf) chunks.push(clauseBuf);
+          clauseBuf = clause;
+        }
+      }
+      if (clauseBuf) chunks.push(clauseBuf);
+      continue;
+    }
+
+    const candidate = buffer ? `${buffer} ${sentence}` : sentence;
+    if (candidate.length <= maxChunkLength) {
+      buffer = candidate;
+    } else {
+      if (buffer) chunks.push(buffer);
+      buffer = sentence;
+    }
+  }
+  if (buffer) {
+    chunks.push(buffer);
+  }
+  return chunks;
+}
+
+const INCOMPLETE_TRAILING_WORDS = new Set([
+  "a", "an", "and", "as", "at", "because", "but", "for", "from", "if",
+  "in", "into", "like", "of", "on", "or", "since", "so", "that", "the",
+  "to", "until", "when", "whether", "which", "while", "with",
+]);
+
+/**
+ * Returns a natural pause delay (ms) before committing a spoken utterance,
+ * giving speakers extra breathing room when pausing mid-clause.
+ */
+export function computeTurnCommitDelay(
+  transcript: string,
+  isFinal: boolean,
+): number {
+  const trimmed = transcript.trim();
+  if (!trimmed) return 1100;
+  if (/[.!?]$/.test(trimmed)) {
+    return isFinal ? 360 : 750;
+  }
+  const lastWord = trimmed
+    .toLowerCase()
+    .replace(/[^a-z']+$/g, "")
+    .split(/\s+/)
+    .pop();
+  if (trimmed.endsWith(",") || (lastWord && INCOMPLETE_TRAILING_WORDS.has(lastWord))) {
+    return 1850;
+  }
+  return isFinal ? 580 : 1150;
 }
 
