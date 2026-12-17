@@ -120,7 +120,12 @@ class Settings(BaseSettings):
     enable_hsts: bool = False
     max_request_body_bytes: int = 1_048_576  # 1 MB
 
-    @field_validator("trusted_proxies", "cors_allow_origins", mode="before")
+    @field_validator("cors_allow_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: Any) -> list[str]:
+        return [origin.rstrip("/") for origin in _parse_string_list(value) if origin.rstrip("/")]
+
+    @field_validator("trusted_proxies", mode="before")
     @classmethod
     def parse_list_setting(cls, value: Any) -> list[str]:
         return _parse_string_list(value)

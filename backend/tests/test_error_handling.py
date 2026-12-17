@@ -251,7 +251,7 @@ class ErrorHandlingTests(unittest.IsolatedAsyncioTestCase):
             os.environ,
             {
                 "APP_ENV": "production",
-                "CORS_ALLOW_ORIGINS": "https://atlas.example.com, https://app.example.com",
+                "CORS_ALLOW_ORIGINS": "https://atlas.example.com/, https://app.example.com",
                 "TRUSTED_PROXIES": "10.0.0.1,10.0.0.2",
             },
             clear=True,

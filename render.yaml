@@ -18,7 +18,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-flash-latest
+        value: gemini-3.5-flash
       - key: GEMINI_GROUNDING_ENABLED
         value: "true"
       - key: DATABASE_URL
